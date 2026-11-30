@@ -31,13 +31,15 @@ echo "[1/4] Using Python venv: ${VENV_DIR}"
 
 # 2. Re-install editable refractory_core package so updated formulas/shapes in refractory_core/ are active
 echo "[2/4] Updating refractory_core package in venv..."
+"${VENV_DIR}/bin/pip" uninstall -y refractory_core refractory-core refractory-ai 2>/dev/null || true
+find "${VENV_DIR}/lib" -name "refractory_core*" -exec rm -rf {} + 2>/dev/null || true
 "${VENV_DIR}/bin/pip" install -e "${APP_DIR}" --no-deps --quiet || "${VENV_DIR}/bin/pip" install -e "${APP_DIR}" --no-deps
 
 # 3. Stop any old uvicorn / python processes holding port 8000
 echo "[3/4] Stopping old backend processes on port 8000..."
 sudo systemctl stop refractory 2>/dev/null || true
 sudo fuser -k 8000/tcp 2>/dev/null || true
-pkill -f "uvicorn app.main:app" 2>/dev/null || true
+sudo pkill -9 -f "uvicorn" 2>/dev/null || true
 sleep 1
 
 # 4. Update systemd service to point to APP_DIR and start it
@@ -54,6 +56,7 @@ User=${CURRENT_USER}
 Group=${CURRENT_USER}
 WorkingDirectory=${APP_DIR}
 Environment="PATH=${VENV_DIR}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="PYTHONPATH=${APP_DIR}"
 Environment="PYTHONUNBUFFERED=1"
 Environment="OMP_NUM_THREADS=4"
 Environment="MKL_NUM_THREADS=4"

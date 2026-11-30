@@ -1938,19 +1938,6 @@
       outline: none;
       border-color: var(--accent, #4cc27f);
     }
-    .auth-quick {
-      margin-top: 14px;
-      padding-top: 12px;
-      border-top: 1px dashed var(--line, #2c3831);
-      font-size: 12px;
-      color: var(--muted, #9aa9a0);
-    }
-    .auth-quick-btns {
-      display: flex;
-      gap: 6px;
-      flex-wrap: wrap;
-      margin-top: 6px;
-    }
   </style>
   <div id="authOverlay"></div>
   <script>
@@ -2936,17 +2923,9 @@ function renderAuthOverlay(forceMode) {
     </div>
     <div id="authErrBox"></div>
     ${!isReg ? `
-      <div class="auth-fld"><label>Username</label><input id="authUser" placeholder="e.g. designer1 or admin" autocomplete="username"></div>
+      <div class="auth-fld"><label>Username</label><input id="authUser" placeholder="Enter your username" autocomplete="username"></div>
       <div class="auth-fld"><label>Password</label><input id="authPass" type="password" placeholder="Enter password" autocomplete="current-password" onkeydown="if(event.key==='Enter')document.getElementById('authSubmitBtn').click()"></div>
       <button type="button" id="authSubmitBtn" class="btn primary full" style="padding:10px;font-size:14.5px;margin-top:4px" data-act="authLoginSubmit">Sign In to Isolated Workspace →</button>
-      <div class="auth-quick">
-        <b>Quick Demo Engineer Accounts (One-Click Fill):</b>
-        <div class="auth-quick-btns">
-          <button type="button" class="btn xs" data-act="authQuickFill" data-u="designer1" data-p="trl2026">👷 Senior Designer 1 (designer1)</button>
-          <button type="button" class="btn xs" data-act="authQuickFill" data-u="designer2" data-p="trl2026">👷 Designer 2 (designer2)</button>
-          <button type="button" class="btn xs" data-act="authQuickFill" data-u="admin" data-p="admin123">🛡 Lead Admin (admin)</button>
-        </div>
-      </div>
     ` : `
       <div class="auth-fld"><label>Username (3+ alphanumeric characters)</label><input id="regUser" placeholder="e.g. darshan_trl"></div>
       <div class="auth-fld"><label>Full Name</label><input id="regName" placeholder="e.g. Darshan C M"></div>
@@ -4994,10 +4973,6 @@ function sessionCard() {
         VIEW = 'step'; updSess(); render(); toast('Started a fresh blank session', 'ok');
       },
       authSwitchMode: el => { renderAuthOverlay(el.dataset.m || 'login'); },
-      authQuickFill: el => {
-        const u = document.getElementById('authUser'), p = document.getElementById('authPass');
-        if (u && p) { u.value = el.dataset.u || ''; p.value = el.dataset.p || ''; }
-      },
       authLoginSubmit: async () => {
         const u = ((document.getElementById('authUser') || {}).value || '').trim().toLowerCase();
         const p = (document.getElementById('authPass') || {}).value || '';
@@ -5008,20 +4983,6 @@ function sessionCard() {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ username: u, password: p })
           });
-          if (res.status === 404) {
-            // Backward-compatible local desktop auth fallback if remote EC2 server hasn't been restarted with routes_auth yet
-            const localAccounts = {
-              admin: { username: 'admin', pass: 'admin123', full_name: 'TRL Lead Admin', role: 'admin', email: 'admin@trlkrosaki.com' },
-              designer1: { username: 'designer1', pass: 'trl2026', full_name: 'Senior Designer 1', role: 'designer', email: 'designer1@trlkrosaki.com' },
-              designer2: { username: 'designer2', pass: 'trl2026', full_name: 'Refractory Designer 2', role: 'designer', email: 'designer2@trlkrosaki.com' }
-            };
-            try { Object.assign(localAccounts, JSON.parse(localStorage.getItem('lining_local_accounts') || '{}')); } catch (_) {}
-            const acc = localAccounts[u];
-            if (!acc || acc.pass !== p) throw new Error('Invalid username or password.');
-            applyAuthenticatedUser(acc, 'local-token-' + u, true);
-            toast(`Signed in as ${acc.full_name || acc.username} (isolated workspace active)`, 'ok');
-            return;
-          }
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
           applyAuthenticatedUser(data.user, data.token, true);
@@ -5042,17 +5003,6 @@ function sessionCard() {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ username: u, password: p, full_name: n.trim(), email: em.trim() })
           });
-          if (res.status === 404) {
-            const acc = { username: u, pass: p, full_name: n.trim() || u, role: 'designer', email: em.trim() };
-            try {
-              const map = JSON.parse(localStorage.getItem('lining_local_accounts') || '{}');
-              map[u] = acc;
-              localStorage.setItem('lining_local_accounts', JSON.stringify(map));
-            } catch (_) {}
-            applyAuthenticatedUser(acc, 'local-token-' + u, true);
-            toast(`Account @${u} created — isolated workspace ready`, 'ok');
-            return;
-          }
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
           applyAuthenticatedUser(data.user, data.token, true);

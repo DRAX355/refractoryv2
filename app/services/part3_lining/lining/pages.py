@@ -5,14 +5,16 @@ Drawing set output: every view of a sheet on its own page.
                     a PNG overview of all pages (shown in the UI), and the rendered extents of each view.
   add_layouts()   - the same pages as AutoCAD paper-space layouts in the DXF (one layout tab per view,
                     border + title block + a viewport on the model-space view).
-  export_dwg()    - DWG copy of a DXF when the free ODA File Converter is installed on the server.
+  export_dwg()    - native DWG of each drawing set, written by tools/dwgwriter (ACadSharp, MIT licence).
 
 A "view" is {"title": str, "handles": set of model-space entity handles}. The sheet classes collect
 them while drawing (see Sheet._view / Doc._view), so a page holds exactly the entities of one view.
 """
 import datetime
 import math
+import re
 import threading as _threading
+from pathlib import Path
 
 PAGE_W, PAGE_H = 420.0, 297.0                 # A3 landscape, mm (default)
 PAPER = "A3"
@@ -426,15 +428,50 @@ def _add_layouts(doc, views, extents, info):
 
 
 # ---------------------------------------------------------------- DWG
+# DWG is written by the project's own small tool "dwgwriter" (tools/dwgwriter, C# + ACadSharp, MIT licence - free
+# for commercial use). It loads the drawing this module saved and writes a native AutoCAD DWG. Build it once:
+#   cd tools/dwgwriter
+#   dotnet publish -c Release -r win-x64   --self-contained true -p:PublishSingleFile=true -o publish   (Windows)
+#   dotnet publish -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -o publish   (Linux)
+_DWG_VERSIONS = {"R2018": "AC1032", "R2013": "AC1027", "R2010": "AC1024", "R2004": "AC1018",
+                 "R2000": "AC1015"}
+
+
+def find_dwg_writer():
+    """Path of the dwgwriter executable, or None. Environment variable DWG_WRITER (full path) wins, otherwise
+    tools/dwgwriter/publish/dwgwriter(.exe) in the project folder."""
+    import os
+    env = (os.environ.get("DWG_WRITER") or "").strip().strip('"')
+    if env and Path(env).is_file():
+        return env
+    root = Path(__file__).resolve().parents[4]                 # project folder (…/app/services/part3_lining/lining)
+    for name in ("dwgwriter.exe", "dwgwriter"):
+        p = root / "tools" / "dwgwriter" / "publish" / name
+        if p.is_file():
+            return str(p)
+    return None
+
+
 def export_dwg(dxf_path):
-    """DWG copy of a DXF via the ODA File Converter (free, must be installed on the server).
-    Returns the DWG path, or None with the reason."""
+    """Native AutoCAD DWG next to the DXF, written by dwgwriter (ACadSharp).
+    DWG version: environment variable DWG_VERSION = R2018 (default, AutoCAD 2018 and newer) / R2013 / R2010 /
+    R2004 / R2000. Returns the DWG path, or None with the reason."""
     try:
-        from ezdxf.addons import odafc
-        if not odafc.is_installed():
-            return None, "ODA File Converter is not installed on the server - DXF opens directly in AutoCAD"
+        import os
+        import subprocess
+        exe = find_dwg_writer()
+        if not exe:
+            return None, ("dwgwriter is not built yet (tools/dwgwriter - see README there) "
+                          "- DXF opens directly in AutoCAD")
+        ver = (os.environ.get("DWG_VERSION") or "R2018").strip().upper()
         dwg = dxf_path.with_suffix(".dwg")
-        odafc.convert(str(dxf_path), str(dwg), version="R2018", replace=True)
-        return (dwg if dwg.exists() else None), ("" if dwg.exists() else "DWG conversion produced no file")
+        if dwg.exists():
+            dwg.unlink()
+        r = subprocess.run([exe, str(dxf_path), str(dwg), _DWG_VERSIONS.get(ver, ver)],
+                           capture_output=True, text=True, timeout=600)
+        if r.returncode != 0 or not dwg.exists():
+            msg = (r.stderr or r.stdout or "").strip().splitlines()
+            return None, "DWG writer failed: " + (msg[-1] if msg else f"exit code {r.returncode}")
+        return dwg, ""
     except Exception as e:
-        return None, f"DWG conversion failed: {e}"
+        return None, f"DWG writer failed: {e}"

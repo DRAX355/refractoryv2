@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parent
 SERVER_ZIP = ROOT / "server_deploy_ec2.zip"
 CLIENT_ZIP = ROOT / "LiningOps_Desktop_Client_Portable.zip"
 
-INCLUDE_DIRS = ["app", "refractory_core", "ui", "info", "deploy", "desktop_client"]
-INCLUDE_FILES = ["requirements.txt", "pyproject.toml", ".env.example", "README.md"]
+INCLUDE_DIRS = ["app", "refractory_core", "ui", "info", "deploy", "desktop_client", "tools"]
+INCLUDE_FILES = ["requirements.txt", "pyproject.toml", ".env.example", "README.md", "DWG_SETUP_GUIDE.md"]
 
 EXCLUDE_PARTS = {"__pycache__", ".pytest_cache", ".git", "venv", ".venv", "node_modules"}
 EXCLUDE_SUFFIXES = {".pyc", ".pyo", ".pyd", ".zip", ".exe"}

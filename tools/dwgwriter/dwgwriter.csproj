@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- dwgwriter: writes a native AutoCAD DWG for each drawing set of the Lining Copilot.
+       ACadSharp (https://github.com/DomCR/ACadSharp) - MIT licence, free for commercial use. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>dwgwriter</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ACadSharp" Version="*" />
+  </ItemGroup>
+</Project>

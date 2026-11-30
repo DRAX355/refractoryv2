@@ -596,6 +596,18 @@ class LiningSheet(Sheet):
                         continue
                     perm = (perm_specs or {}).get(band["name"]) or band.get("permanent") or {}
                     i0, i1 = self.band_idx[bi]
+                    cz = perm.get("course_z") if perm.get("method") == "trl_safety" else None
+                    if cz and perm_layers:  # TRL safety design: horizontal course joints at their real heights
+                        k = perm_layers[0]
+                        if float(sector_at(band, ang % 360)["layers"][k]["thickness"] or 0) > 0:
+                            ra_run, rb_run = paths[k].run(i0, i1), paths[k + 1].run(i0, i1)
+                            for zj in cz:
+                                zj = float(zj)
+                                ra, rb_ = radius_at_z(ra_run, zj), radius_at_z(rb_run, zj)
+                                if ra is None or rb_ is None or abs(ra - rb_) < 1e-6:
+                                    continue
+                                self.msp.add_line(P((ra, zj)), P((rb_, zj)), dxfattribs=joint)
+                        continue
                     for n_l, k in enumerate(perm_layers):
                         lay_in = (perm.get("layers") or [None] * (n_l + 1))
                         spec = lay_in[n_l] if n_l < len(lay_in) and lay_in[n_l] else perm

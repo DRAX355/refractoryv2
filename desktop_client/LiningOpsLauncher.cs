@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
 using System.Reflection;
 using System.Windows.Forms;
 
@@ -9,8 +10,8 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("ZeroZeta RefractoryAI — LiningOps Copilot Desktop Application")]
 [assembly: AssemblyCompany("ZeroZeta")]
 [assembly: AssemblyProduct("ZeroZeta LiningOps Copilot")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
+[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyFileVersion("2.2.0.0")]
 
 namespace LiningOpsDesktop
 {
@@ -91,7 +92,7 @@ namespace LiningOpsDesktop
                 }
 
                 string fileUri = new Uri(appHtmlPath).AbsoluteUri;
-                string targetUrl = fileUri + "?api=" + Uri.EscapeDataString(serverUrl);
+                string targetUrl = fileUri + "?api=" + Uri.EscapeDataString(serverUrl) + "&v=" + DateTime.UtcNow.Ticks;
 
                 if (!LaunchAppWindow(targetUrl))
                 {
@@ -249,6 +250,25 @@ namespace LiningOpsDesktop
                 }
             }
             catch { }
+        }
+
+        private static bool IsServerReachable(string serverUrl)
+        {
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(serverUrl + "/health");
+                req.Method = "GET";
+                req.Timeout = 2500;
+                req.ReadWriteTimeout = 2500;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                {
+                    return (int)resp.StatusCode >= 200 && (int)resp.StatusCode < 400;
+                }
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static bool LaunchAppWindow(string targetUrl)

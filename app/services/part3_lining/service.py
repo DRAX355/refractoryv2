@@ -108,6 +108,15 @@ def add_entered_bricks(lib, payload, st):
                      "quality_grade_internal": bot.get("grade", ""), "source": "entered in UI",
                      "dimensions_mm": {"overall_length": L, "face_width_top": w, "face_width_bottom": w,
                                        "A": float(outer), "B": float(inner), "C": float(outer), "D": float(inner)}})
+    # permanent bricks derived by the TRL safety design of step 5 (bottom BSM-1, cone LC / TM marks): their dimensions
+    # for this vessel replace the library entry of the same mark (radius-ratio rule, TRL Q7); TYP bricks stay as in the library
+    for it in payload.get("permanent_design") or []:
+        shp = it.get("shape") or {}
+        dims = shp.get("dims") or {}
+        if it.get("mark") and shp.get("family") and dims and all(isinstance(v, (int, float)) and v > 0 for v in dims.values()):
+            put({"mark": str(it["mark"]), "shape_family": shp["family"], "zone": "Permanent lining - " + str(it.get("zone") or ""),
+                 "quality_grade_internal": it.get("grade", ""), "source": "TRL safety design (step 5)",
+                 "dimensions_mm": {k: float(v) for k, v in dims.items()}})
     pb = payload.get("permanent_brick") or {}
     if pb.get("width") and pb.get("height"):
         ts = set()
@@ -415,8 +424,12 @@ def generate(payload: dict, out_dir: Path, url_prefix: str = "", progress=None) 
         except Exception as e:                                 # the GA without the extra detail is still delivered
             step(f"Lining GA detail not added ({type(e).__name__}: {e})", 12)
         qty = quantities(courses, rings)
+        perm_design = payload.get("permanent_design")
+        perm_trl_bands = {b.get("name") for b in (payload.get("design") or {}).get("bands", [])
+                          if (b.get("permanent") or {}).get("method") == "trl_safety"} if perm_design else set()
         bom = build_bom(sheet, lib, courses, rings, vols, nozzles, st, payload.get("grade_density") or {}, cone_gaps,
-                        payload.get("monolithic") or {}, payload.get("extra_items") or [], payload.get("junctions") or [])
+                        payload.get("monolithic") or {}, payload.get("extra_items") or [], payload.get("junctions") or [],
+                        perm_design or [], perm_trl_bands)
         bom["flags"] = sorted(set(bom["flags"]) | set(lib_notes))
 
     with timer.step("3.4 Render Lining GA pages & previews (DXF / PNG / PDF)"):

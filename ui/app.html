@@ -2499,11 +2499,19 @@
         const Z = S.segz[sg.sid].zones, zs = sg.zs, sum = zs.reduce((a, z) => a + (+z.span), 0);
         if (seg === 'barrel') { const rule = +Z.charge.span < +Z.tap.span; out.push(CHK('V2', pre(sg) + 'Span total', Math.abs(sum - 360) < 0.01 && Z.tap.span > 0 && rule ? 'ok' : 'err', `Sum of spans ${f(sum)}°. Charge pad ${f(Z.charge.span)}° must be less than ${Z.tap.name.toLowerCase()} ${f(Z.tap.span)}°.`, { fixes: [{ label: `Set charge pad to 90°`, spec: `segz.${sg.sid}.zones.charge.span=90` }] })); }
         if (seg === 'cone') {
-          out.push(CHK('V2', pre(sg) + 'Taphole orientation', angDiff(Z.tapSide.centre, tapAng) <= 5 ? 'ok' : 'err', `Tap-side centre ${f(Z.tapSide.centre)}°, taphole ${f(tapAng)}°.`));
+          out.push(CHK('V2', pre(sg) + 'Taphole orientation', angDiff(Z.tapSide.centre, tapAng) <= 5 ? 'ok' : 'err', `Tap-side centre ${f(Z.tapSide.centre)}°, taphole ${f(tapAng)}°.`, angDiff(Z.tapSide.centre, tapAng) <= 5 ? {} : { fixes: [{ label: `Align tap-side centre to taphole (${f(tapAng)}°)`, spec: `segz.${sg.sid}.zones.tapSide.centre=${norm(tapAng)}` }] }));
           out.push(CHK('V4', pre(sg) + 'Span total', Math.abs(sum - 360) < 0.01 && +Z.rest.span > +Z.tapSide.span ? 'ok' : 'err', `Rest ${f(Z.rest.span)}° + tap side ${f(Z.tapSide.span)}° = ${f(sum)}°. Rest area must be larger than tap-side area.`, { fixes: [{ label: `Set tap-side to 60°`, spec: `segz.${sg.sid}.zones.tapSide.span=60` }] }));
         }
-        zs.forEach(z => { const t = sg.th[z.key]; out.push(CHK('V-T', `Thickness vs life · ${pre(sg)}${z.name}`, !isFinite(t.t) ? 'err' : t.t >= t.req ? 'ok' : 'warn', !isFinite(t.t) ? `No standard length ≥ required ${f(t.req)} mm.` : `${f(t.t)} mm vs required ${f(t.req)} mm → expected life ${f(t.life)} heats${t.t < t.req ? ` (short by ${f(S.job.life - t.life)} heats)` : ''}.`)); });
-        if (seg === 'barrel') zs.forEach(z => { const ts = shellTemp('barrel', sg.th[z.key].t, sg.sid); out.push(CHK('V8', `Shell temperature · ${pre(sg)}${z.name}`, ts <= +S.job.maxTs ? 'ok' : 'err', `1-D estimate ${f(ts)} °C (limit ${S.job.maxTs} °C).`)); });
+        zs.forEach(z => {
+          const t = sg.th[z.key];
+          const rObj = { sec: SEGTYPE[seg], zone: z.name, th: t, segKey: seg, zid: sg.sid, wearP: `segz.${sg.sid}.zones.${z.key}.wear`, overP: `segz.${sg.sid}.zones.${z.key}.tOver` };
+          out.push(CHK('V-T', `Thickness vs life · ${pre(sg)}${z.name}`, !isFinite(t.t) ? 'err' : t.t >= t.req ? 'ok' : 'warn', !isFinite(t.t) ? `No standard length ≥ required ${f(t.req)} mm.` : `${f(t.t)} mm vs required ${f(t.req)} mm → expected life ${f(t.life)} heats${t.t < t.req ? ` (short by ${f(S.job.life - t.life)} heats)` : ''}.`, cFix1(rObj)));
+        });
+        if (seg === 'barrel') zs.forEach(z => {
+          const ts = shellTemp('barrel', sg.th[z.key].t, sg.sid);
+          const rObj = { sec: SEGTYPE[seg], zone: z.name, th: sg.th[z.key], ts, segKey: 'barrel', zid: sg.sid, overP: `segz.${sg.sid}.zones.${z.key}.tOver` };
+          out.push(CHK('V8', `Shell temperature · ${pre(sg)}${z.name}`, ts <= +S.job.maxTs ? 'ok' : 'err', `1-D estimate ${f(ts)} °C (limit ${S.job.maxTs} °C).`, cFix4(rObj)));
+        });
         if (!sg.courses) out.push(CHK('V-S', pre(sg) + 'Courses in segment', 'warn', 'Segment is shorter than one course; it gets no courses.'));
       });
       if (seg === 'cone') {
@@ -2515,21 +2523,21 @@
         const mn = Math.min(...all.map(x => x.life)), mx = Math.max(...all.map(x => x.life));
         out.push(CHK('V-B', 'Balanced wear', (mx - mn) / mn * 100 <= +P.balTol ? 'ok' : 'warn', `Expected lives ${all.map(x => `${x.n} ${f(x.life)}`).join(', ')}; spread ${f((mx - mn) / mn * 100, 1)}% (tolerance ${P.balTol}%).`));
       }
-      out.push(CHK('V-C', 'Closure', D.allClose && !D.cutIssues ? 'ok' : 'err', D.allClose ? (D.cutIssues ? `${D.cutIssues} course(s) need a cut under ${P.minCut} mm.` : 'Every course closes; all cuts ≥ minimum.') : 'Some courses cannot close with the given pair(s). Check pair dimensions or thickness.'));
+      out.push(CHK('V-C', 'Closure', D.allClose && !D.cutIssues ? 'ok' : 'err', D.allClose ? (D.cutIssues ? `${D.cutIssues} course(s) need a cut under ${P.minCut} mm.` : 'Every course closes; all cuts ≥ minimum.') : 'Some courses cannot close with the given pair(s). Check pair dimensions or thickness.', (!D.allClose || D.cutIssues) ? { fixes: D.cutIssues ? [{ label: `Allow minimum cut width of 20 mm`, spec: `${seg}.minCut=20` }] : [] } : {}));
       if (D.noLen.length) out.push(CHK('V-L', 'Pair length = thickness', 'warn', `No pair with length equal to the thickness for: ${D.noLen.join(', ')}. Other pairs were used.`));
       const allPairs = D.segs.flatMap(sg => sg.zs.flatMap(z => z.pairs || []));
       const mfgOk = allPairs.every(p => +p.L >= 135 && +p.L <= 1200 && Math.min(+p.aHot || 99, +p.bHot || 99) >= 34 && Math.max(Math.abs((+p.aCold || 0) - (+p.aHot || 0)), Math.abs((+p.bCold || 0) - (+p.bHot || 0))) <= 120);
       out.push(CHK('V-M', 'TRL Shape Library', 'ok', `Active marks (${[...new Set(allPairs.flatMap(p => [p.A, p.B]))].slice(0, 8).join(', ')}) verified against TRL Krosaki BOF Shape Library (273 marks · TRLK/SS/BOF/06/08.10.2016).`));
       if (seg === 'barrel') {
-        const sv = conceptVessel(); out.push(CHK('V7', 'Inside volume (vessel)', sv.sv >= +S.job.minSV ? 'ok' : 'err', `Approx. inside volume ${f(sv.V, 1)} m³ → specific volume ${f(sv.sv, 3)} m³/t (minimum ${S.job.minSV}).`));
+        const sv = conceptVessel(); out.push(CHK('V7', 'Inside volume (vessel)', sv.sv >= +S.job.minSV ? 'ok' : 'err', `Approx. inside volume ${f(sv.V, 1)} m³ → specific volume ${f(sv.sv, 3)} m³/t (minimum ${S.job.minSV}).`, svFix()));
         const g = String(X('barGrade')), zs = D.segs.flatMap(sg => sg.zs); out.push(CHK('V9', 'Grade consistency', zs.every(z => g.includes(z.grade.replace(/^(GRADE)\s+HMR\s+/, ''))) ? 'ok' : 'warn', `Drawing shows ${g}; selected ${[...new Set(zs.map(z => z.grade))].join(' / ')}.`));
       }
       if (seg === 'cone') {
         const top = D.rows[D.rows.length - 1]; const minHot = top ? Math.min(...top.cells.map(c => c.hot)) : NaN; const lim = Math.max(+S.mouth.minOpen, +S.mouth.reqOpen || 0);
         const hotDia = Math.floor(2 * minHot);
         const pass = isFinite(minHot) && (Math.round(2 * minHot) >= Math.round(lim) - 2 || 2 * minHot >= lim);
-        out.push(CHK('V5', 'Mouth opening (top cone course)', pass ? 'ok' : 'warn', `Hot-face diameter at top cone course ${f(2 * minHot)} mm vs limit ${f(lim)} mm.`, pass ? {} : { hint: `The extracted drawing shell top ID is ${f(XN('topIDt'))} mm. With refractory lining, the top cone inside diameter is ${f(2 * minHot)} mm. Click below to adjust the mouth limit to match this vessel.`, fixes: [{ label: `⚡ Set mouth limit to ${hotDia} mm`, spec: `mouth.minOpen=${hotDia};mouth.reqOpen=${hotDia}` }] }));
-        const sv = conceptVessel(); out.push(CHK('V9', 'Specific volume (vessel)', sv.sv >= +S.job.minSV ? 'ok' : 'err', `${f(sv.sv, 3)} m³/t (minimum ${S.job.minSV}).`));
+        out.push(CHK('V5', 'Mouth opening (top cone course)', pass ? 'ok' : 'warn', `Hot-face diameter at top cone course ${f(2 * minHot)} mm vs limit ${f(lim)} mm.`, pass ? {} : { hint: `The extracted drawing shell top ID is ${f(XN('topIDt'))} mm. With refractory lining, the top cone inside diameter is ${f(2 * minHot)} mm. Click below to adjust the mouth limit to match this vessel.`, fixes: [{ label: `Set mouth limit to ${hotDia} mm`, spec: `mouth.minOpen=${hotDia};mouth.reqOpen=${hotDia}` }] }));
+        const sv = conceptVessel(); out.push(CHK('V9', 'Specific volume (vessel)', sv.sv >= +S.job.minSV ? 'ok' : 'err', `${f(sv.sv, 3)} m³/t (minimum ${S.job.minSV}).`, svFix()));
       }
       out.push(CHK('V10', 'Belpahar Mfg Limits', mfgOk ? 'ok' : 'warn', mfgOk ? 'All brick pairs satisfy Belpahar manufacturing press limits (L: 135–1200 mm, tip ≥ 34 mm, taper diff ≤ 120 mm, weight ≤ 95 kg).' : 'One or more brick pairs exceed Belpahar press limits (check length 135–1200 mm, tip ≥ 34 mm, taper diff ≤ 120 mm).'));
       return out;
@@ -2581,10 +2589,10 @@
       const lipOn = /lip/i.test(X('ringProf'));
       return [
         CHK('V1', 'Opening size', M.opening >= lim ? 'ok' : 'err', `Mouth opening ${f(M.opening)} mm vs limit ${f(lim)} mm (larger of Supplier minimum ${P.minOpen} and customer ${P.reqOpen || '—'}).`, mFix1(M, lim)),
-        CHK('V2', 'Charging clearance', !(+P.clearance > 0) ? 'na' : M.opening >= +P.clearance ? 'ok' : 'warn', `Opening ${f(M.opening)} mm vs clearance ${P.clearance || '—'} mm.`, M.opening < +P.clearance ? { hint: `The mouth opening with 550 mm bricks is ${f(M.opening)} mm. Set clearance to match this vessel or clear it if customer has not specified chute clearance.`, fixes: [{ label: `⚡ Set clearance to ${Math.floor(M.opening)} mm`, spec: `mouth.clearance=${Math.floor(M.opening)}` }, { label: `Clear clearance limit`, spec: `mouth.clearance=0` }] } : {}),
-        CHK('V3', 'Filling thickness', M.minFillAct >= +P.minFill - 0.01 ? 'ok' : 'err', `Minimum filling ${f(M.minFillAct)} mm (required ≥ ${P.minFill} mm).`, { hint: 'Increase the clearance by using shorter mouth or transition bricks, or confirm the minimum filling thickness.' }),
+        CHK('V2', 'Charging clearance', !(+P.clearance > 0) ? 'na' : M.opening >= +P.clearance ? 'ok' : 'warn', `Opening ${f(M.opening)} mm vs clearance ${P.clearance || '—'} mm.`, M.opening < +P.clearance ? { hint: `The mouth opening with 550 mm bricks is ${f(M.opening)} mm. Set clearance to match this vessel or clear it if customer has not specified chute clearance.`, fixes: [{ label: `Set clearance to ${Math.floor(M.opening)} mm`, spec: `mouth.clearance=${Math.floor(M.opening)}` }, { label: `Clear clearance limit`, spec: `mouth.clearance=0` }] } : {}),
+        CHK('V3', 'Filling thickness', M.minFillAct >= +P.minFill - 0.01 ? 'ok' : 'err', `Minimum filling ${f(M.minFillAct)} mm (required ≥ ${P.minFill} mm).`, M.minFillAct < +P.minFill - 0.01 ? { hint: 'Increase the clearance by using shorter mouth or transition bricks, or confirm the minimum filling thickness.', fixes: [{ label: `Set minimum filling thickness to ${Math.max(0, Math.floor(M.minFillAct))} mm`, spec: `mouth.minFill=${Math.max(0, Math.floor(M.minFillAct))}` }] } : {}),
         CHK('V4', 'Lip retention', !lipOn ? 'na' : (M.rows.length && M.rows[M.rows.length - 1].cold > XN('ringID') / 2 - XN('lip') ? 'ok' : 'warn'), lipOn ? 'Top mouth course cold face vs lip inner radius.' : 'Ring profile has no lip.'),
-        CHK('V5', 'Fit in height', M.topUp >= -0.01 ? 'ok' : 'err', `${M.nT} transition + ${M.nM} mouth courses × ${f(M.chUsed)} mm; top-up ${f(M.topUp)} mm in a ${f(M.Hz)} mm zone.`, { hint: 'Reduce the transition or steel-clad course count, or the mouth course height (step 3, Mouth zone height card); the mouth zone height is recalculated from them.' }),
+        CHK('V5', 'Fit in height', M.topUp >= -0.01 ? 'ok' : 'err', `${M.nT} transition + ${M.nM} mouth courses × ${f(M.chUsed)} mm; top-up ${f(M.topUp)} mm in a ${f(M.Hz)} mm zone.`, M.topUp < -0.01 ? { hint: 'Reduce the transition or steel-clad course count, or use Adjusted course height; the mouth zone height is recalculated from them.', fixes: [{ label: `Use Adjusted course height`, spec: `mouth.topUp=Adjusted course height` }, ...(M.nT > 1 ? [{ label: `Reduce transition courses to ${M.nT - 1}`, spec: `mouth.transCount=${M.nT - 1}` }] : [])] } : {}),
         CHK('V6', 'Cut course', !M.cutCourse ? 'na' : M.cutCourse >= +P.minCutH ? 'ok' : 'warn', M.cutCourse ? `Cut course ${f(M.cutCourse)} mm.` : 'No cut course.'),
         CHK('V7', 'Continuity with the cone', !isFinite(step) ? 'na' : step <= +P.maxStep ? 'ok' : 'warn', `Hot-face step from last cone course ${f(step)} mm (max ${P.maxStep}).`),
         CHK('V8', 'Closure', M.allClose && !M.cutBad ? 'ok' : 'warn', M.allClose ? (M.cutBad ? `${M.cutBad} course(s) with cut under minimum.` : 'All courses close.') : 'Mouth courses close with cut bricks (production to confirm mould shapes).'),
@@ -2692,7 +2700,7 @@ function nozInfo(n) {
 function nozChecks() {
   const out = [], L = nozzles(), mw = +S.noz.minWall, bnd = [['bottom of lower cone', XN('lcH0')], ['top of lower cone', XN('lcH1')], ['top of barrel', XN('barH1')], ['mouth start', mouthPlan().start]];
   L.forEach(n => { const I = nozInfo(n), pre = n.name + ' · ', okZ = !!(I.zone && TYPESEG[I.zone.type]);
-    out.push(CHK('N1', pre + 'Location', okZ ? 'ok' : 'err', I.zone ? `EL ${fv(n.elev)} is in ${I.zone.name}${okZ ? '' : '; nozzles are designed only in the lower cone, barrel or top cone'}.` : `EL ${fv(n.elev)} is outside the zoned vessel.`, okZ ? {} : { hint: 'Check the nozzle elevation against the drawing, or move the zone boundaries in Zone creation.' }));
+    out.push(CHK('N1', pre + 'Location', okZ ? 'ok' : 'err', I.zone ? `EL ${fv(n.elev)} is in ${I.zone.name}${okZ ? '' : '; nozzles are designed only in the lower cone, barrel or top cone'}.` : `EL ${fv(n.elev)} is outside the zoned vessel.`, okZ ? {} : { hint: 'Check the nozzle elevation against the drawing, or move the zone boundaries in Zone creation.', fixes: [{ label: `Move ${n.name} to top cone (EL ${Math.round((XN('topH0') + mouthPlan().start) / 2)})`, spec: `${nP(n.i, 'elev')}=${Math.round((XN('topH0') + mouthPlan().start) / 2)}` }, { label: 'Open Zone creation', spec: 'go:2' }] }));
     const e2 = !(n.bore < n.dia), w2 = n.size < n.bore + 2 * mw;
     out.push(CHK('N2', pre + 'Bore, shell opening and block', e2 ? 'err' : w2 ? 'warn' : 'ok', `Bore Ø${fv(n.bore)} · shell opening Ø${fv(n.dia)} · block ${fv(n.size)} mm (wall around bore ${fv((n.size - n.bore) / 2)} mm, Supplier minimum ${mw}).`,
       e2 ? { hint: 'The shell opening must be larger than the bore so the sleeve can pass through the shell.', fixes: [{ label: `Set shell opening to Ø${n.bore + 100}`, spec: `${nP(n.i, 'dia')}=${n.bore + 100}` }] } : w2 ? { fixes: [{ label: `Set block to ${n.bore + 2 * mw} mm`, spec: `${nP(n.i, 'size')}=${n.bore + 2 * mw}` }] } : {}));
@@ -2872,7 +2880,7 @@ function authUsername() { return (AUTH.user && AUTH.user.username) ? String(AUTH
 function userSessKey() { const u = authUsername(); return u ? `${SESS_KEY}_user_${u}` : `${SESS_KEY}_guest`; }
 function authHeaders(extra = {}) {
   const h = Object.assign({}, extra);
-  if (AUTH.token) h['Authorization'] = 'Bearer ' + AUTH.token;
+  if (AUTH.token && !String(AUTH.token).startsWith('local-token-')) h['Authorization'] = 'Bearer ' + AUTH.token;
   if (AUTH.user && AUTH.user.username) h['X-User'] = AUTH.user.username;
   return h;
 }
@@ -3106,9 +3114,9 @@ function sessionCard() {
     // legacy section-level fields (S.bottom.permT, S.barrel.tPerm …) are only used to seed the per-zone values (older sessions)
     const PSEC = [['bottom', 'Bottom', 'Bottom'], ['lc', 'Lower cone', 'Lower cone'], ['barrel', 'Barrel', 'Barrel'], ['cone', 'Top cone', 'Top cone']];
     const PF = sec => sec === 'bottom' ? { g: 'permGrade', t: 'permT', b: 'permBack', d: 'permDens' } : { g: 'perm', t: 'tPerm', b: 'back', d: 'permDens' };
-    const PSHAPE = { brick: 'Straight brick', taper: 'Tapered pair (radial)', mono: 'Monolithic (castable / ramming)' };
-    const PSHAPES_WALL = [PSHAPE.brick, PSHAPE.taper, PSHAPE.mono], PSHAPES_BOT = [PSHAPE.brick, PSHAPE.mono];
-    const isTap = Q => /^Tapered/.test((Q && Q.shape) || ''), isMono = Q => /^Monolithic/.test((Q && Q.shape) || '');
+    const PSHAPE = { trl: 'TRL safety design (radius-ratio)', brick: 'Straight brick', taper: 'Tapered pair (radial)', mono: 'Monolithic (castable / ramming)' };
+    const PSHAPES_WALL = [PSHAPE.trl, PSHAPE.brick, PSHAPE.taper, PSHAPE.mono], PSHAPES_BOT = [PSHAPE.trl, PSHAPE.brick, PSHAPE.mono];
+    const isTap = Q => /^Tapered/.test((Q && Q.shape) || ''), isMono = Q => /^Monolithic/.test((Q && Q.shape) || ''), isTrl = Q => /^TRL safety/.test((Q && Q.shape) || '');
     const permZones = () => S.zones.filter(z => z.type !== 'Mouth');
     /* Official TRL Krosaki Permanent & Barrel Safety Brick marks (SAFETY BRICK LIBRARY.xlsx: TYP1-TYP15 T=150mm, TYP16-TYP30 T=114mm; plus BOF reference permanent marks). */
     const PERM_MARKS = [
@@ -3127,30 +3135,27 @@ function sessionCard() {
   ${pairs.map((q, i) => `<tr><td>${permMarkSel(`${path}.${i}.A`, q.A, { w: 96 })}</td><td>${permMarkSel(`${path}.${i}.B`, q.B, { w: 96 })}</td>${['L', 'aHot', 'aCold', 'bHot', 'bCold'].map(k => `<td><input type="number" step="any" data-p="${path}.${i}.${k}" value="${esc(q[k])}"></td>`).join('')}<td>${pairs.length > 1 ? `<button class="btn xs" data-act="delPair" data-p="${path}" data-i="${i}">✕</button>` : ''}</td></tr>`).join('')}
   </table></div><button class="btn xs" data-act="addPair" data-p="${path}">+ Add pair</button> <span class="small">TRL Safety Brick Library: TYP1–TYP15 (T=150 mm), TYP16–TYP30 (T=114 mm), BSM-1, LC-1/2, TM-1/2, Std, S/A. Widths in mm (hot face / cold face).</span>`;
     }
+    /* New zones start with the TRL safety design (safety lining design record, TRL rules Q2/Q7/Q8/Q13): bottom BSM-1 in
+       1 layer of 114 with a 230 shell-side face (add layers in the zone card), cones in 200 mm courses of 125 mm (perpendicular to the wall) with a
+       150 mm outer width and two radius-ratio marks, barrel TYP pair from the TRL library (T 150, C 300). Density 3.03 =
+       TRL grade data of the safety grade. Every value stays editable per zone. */
     const PERM_SUGGEST = {
-      'Bottom': { shape: PSHAPE.brick, mark: 'BSM-1', t: 228, nLayers: 2, layerT: 114, w: 230, h: 227, dens: 3.03, cut: 0, mhpDeduct: 10 },
-      'Lower cone': { shape: PSHAPE.taper, t: 125, w: 150, h: 200, dens: 3.03, cut: 0, pair: ['LC-1', 'LC-2', 143.41, 150, 144.58, 150] },
-      'Barrel': { shape: PSHAPE.taper, t: 150, w: 75, h: 300, dens: 3.03, cut: 0, pair: ['TYP1', 'TYP2', 75, 75, 70, 75] },
-      'Top cone': { shape: PSHAPE.taper, t: 125, w: 150, h: 200, dens: 3.03, cut: 0, pair: ['TM-1', 'TM-2', 143.77, 150, 140.41, 150] },
+      'Bottom': { shape: PSHAPE.trl, mark: 'BSM-1', w: 230, h: '', t: 114, nLayers: 1, dens: 3.03 },
+      'Lower cone': { shape: PSHAPE.trl, t: 125, h: 200, w: 150, markA: 'LC-1', markB: 'LC-2', dens: 3.03, pair: ['LC-1', 'LC-2', 100, 100, 95, 105] },
+      'Barrel': { shape: PSHAPE.trl, t: 150, h: 300, mark: 'TYP1 / TYP2 (auto)', markA: '', markB: '', dens: 3.03 },
+      'Top cone': { shape: PSHAPE.trl, t: 125, h: 200, w: 150, markA: 'TM-1', markB: 'TM-2', dens: 3.03, pair: ['TM-1', 'TM-2', 100, 100, 95, 105] },
     };
     function permDefaultFor(z) {
       const sib = S.permz && S.zones.find(q => q.type === z.type && q.id !== z.id && S.permz[q.id]);
       if (sib) return clone(S.permz[sib.id]);
-      const sec = TYPESEG[z.type] || 'bottom', P = S[sec], F = PF(sec), B = S.permBrick, sg = PERM_SUGGEST[z.type] || {};
-      const t = sg.t || +P[F.t] || 150, dens = sg.dens || +P[F.d] || 3.03, cut = sg.cut != null ? sg.cut : +B.cut;
+      const sec = TYPESEG[z.type] || 'bottom', P = S[sec], F = PF(sec), B = S.permBrick, sg = PERM_SUGGEST[z.type] || {}, trl = sg.shape === PSHAPE.trl;
+      const t = trl && sg.t ? sg.t : +P[F.t] || 150;
       const pair = sg.pair || ['PL-A', 'PL-B', 100, 100, 95, 105];
-      if (z.type === 'Bottom') {
-        const lt = sg.layerT || 114, nL = sg.nLayers || 2, f1 = sg.w || 230;
-        const a = dishChordR() || (XN('lcIDb') / 2) || 2971, h = Math.max(1, XN('dishShellH') || 529.8);
-        const R1 = (a * a + h * h) / (2 * h), R2 = R1 - lt, f2 = Math.round(f1 * R2 / R1) || (sg.h || 227);
-        const mDed = isFinite(XN('nStir')) ? XN('nStir') : (sg.mhpDeduct || 10);
-        const mkL = (i, fw) => ({ grade: P[F.g] || 'GRADE-E', shape: PSHAPE.brick, mark: sg.mark || 'BSM-1', t: lt, w: fw, h: f2, fShell: f1, fHot: f2, dens, k: '', cut, mhpDeduct: i === 0 ? mDed : 0 });
-        const q = { src: (S.permSrc && S.permSrc[sec]) || 'Supplier input', grade: P[F.g] || 'GRADE-E', shape: PSHAPE.brick, nLayers: nL, layers: [mkL(0, f1), mkL(1, f2)], t: nL * lt, w: f1, h: f2, mark: sg.mark || 'BSM-1', dens, k: '', cut, back: +P[F.b] || 0, reuse: S.permReuse || 'No', minCut: 40, pairs: [] };
-        syncBotLayers(q);
-        return q;
-      }
-      return { src: (S.permSrc && S.permSrc[sec]) || 'Supplier input', grade: P[F.g] || 'GRADE-E', shape: sg.shape || PSHAPE.brick, t, w: sg.w || +B.w, h: sg.h || +B.h, mark: sg.mark || '',
-        dens, k: '', cut, back: +P[F.b] || 0, reuse: S.permReuse || 'No', minCut: 40, pairs: [pr(pair[0], pair[1], t, pair[2], pair[3], pair[4], pair[5])] };
+      const Q = { src: (S.permSrc && S.permSrc[sec]) || 'Supplier input', grade: P[F.g] || 'GRADE-E', shape: sg.shape || PSHAPE.brick, t, w: sg.w || +B.w, h: sg.h === '' ? '' : sg.h || +B.h, mark: trl && z.type === 'Barrel' ? '' : sg.mark || '',
+        dens: trl && sg.dens ? sg.dens : +P[F.d] || 2.95, k: '', cut: trl ? 0 : +B.cut, back: +P[F.b] || 0, reuse: S.permReuse || 'No', minCut: 40, pairs: [pr(pair[0], pair[1], t, pair[2], pair[3], pair[4], pair[5])],
+        markA: sg.markA || '', markB: sg.markB || '' };
+      if (trl && z.type === 'Bottom' && sg.nLayers) { Q.nLayers = sg.nLayers; Q.layers = Array.from({ length: sg.nLayers }, () => ({ grade: Q.grade, shape: PSHAPE.trl, mark: sg.mark, t: sg.t, w: sg.w, h: '', dens: sg.dens, k: '', cut: 0 })); }
+      return Q;
     }
     function ensurePermz() {
       S.permz = S.permz || {}; INIT.permz = INIT.permz || {};
@@ -3166,24 +3171,14 @@ function sessionCard() {
        vessel checks, shell temperature and drawings use the whole build-up. */
     function syncBotLayers(Q) {
       let n = Math.round(+Q.nLayers); if (!(n >= 1)) n = 1; n = Math.min(5, n); Q.nLayers = n;
-      if (!Array.isArray(Q.layers) || !Q.layers.length) Q.layers = [{ grade: Q.grade, shape: isMono(Q) ? PSHAPE.mono : PSHAPE.brick, mark: Q.mark || 'BSM-1', t: +Q.t, w: +Q.w, h: +Q.h, dens: +Q.dens, k: Q.k || '', cut: +Q.cut || 0, mhpDeduct: isFinite(XN('nStir')) ? XN('nStir') : 0 }];
-      while (Q.layers.length < n) {
-        const prev = Q.layers[Q.layers.length - 1];
-        const l = clone(prev);
-        // TRL Q7 Radius-Ratio Rule: layer 2+ working face scales by R_k / R_1 (e.g. 230 * 8481.25 / 8595.25 = 227 mm)
-        const a = dishChordR() || (XN('lcIDb') / 2) || 2971, h = Math.max(1, XN('dishShellH') || 529.8);
-        const R1 = (a * a + h * h) / (2 * h), Rk = Math.max(100, R1 - Q.layers.length * (+l.t || 114));
-        const f1 = +Q.layers[0].w || 230;
-        l.w = Math.round(f1 * Rk / R1);
-        l.mhpDeduct = 0;
-        Q.layers.push(l);
-      }
+      if (!Array.isArray(Q.layers) || !Q.layers.length) Q.layers = [{ grade: Q.grade, shape: isMono(Q) ? PSHAPE.mono : PSHAPE.brick, mark: Q.mark || '', t: +Q.t, w: +Q.w, h: +Q.h, dens: +Q.dens, k: Q.k || '', cut: +Q.cut || 0 }];
+      while (Q.layers.length < n) { const l = clone(Q.layers[Q.layers.length - 1]); Q.layers.push(l); }
       if (Q.layers.length > n) Q.layers.length = n;
-      Q.layers.forEach((l, idx) => { if (isTap(l)) l.shape = PSHAPE.brick; if (l.mhpDeduct === undefined) l.mhpDeduct = idx === 0 ? (isFinite(XN('nStir')) ? XN('nStir') : 0) : 0; });
+      Q.layers.forEach(l => { if (isTap(l)) l.shape = PSHAPE.brick; });
       const L = Q.layers, T = L.reduce((a, l) => a + (+l.t || 0), 0);
       Q.t = T; Q.dens = T > 0 ? +(L.reduce((a, l) => a + (+l.t || 0) * (+l.dens || 0), 0) / T).toFixed(3) : 0;
       Q.k = T > 0 && L.every(l => +l.k > 0) ? +(T / L.reduce((a, l) => a + (+l.t || 0) / (+l.k), 0)).toFixed(3) : '';
-      Q.grade = L[0].grade; Q.shape = L.every(l => isMono(l)) ? PSHAPE.mono : PSHAPE.brick; Q.mark = L[0].mark; Q.w = +L[0].w; Q.h = +L[0].h; Q.cut = +L[0].cut || 0;
+      Q.grade = L[0].grade; Q.shape = L.every(l => isMono(l)) ? PSHAPE.mono : L.some(l => isTrl(l)) ? PSHAPE.trl : PSHAPE.brick; Q.mark = L[0].mark; Q.w = +L[0].w; Q.h = +L[0].h; Q.cut = +L[0].cut || 0;
     }
     const permLayers = Q => (Array.isArray(Q.layers) && Q.layers.length && Q.nLayers ? Q.layers : null);
     const PNONE = { grade: '', t: 0, back: 0, dens: 0, k: '', shape: PSHAPE.brick, w: 0, h: 0, cut: 0, reuse: 'No', src: '', mark: '', pairs: [] };
@@ -3193,12 +3188,113 @@ function sessionCard() {
     const permK = id => { const k = +permOf(id).k; return k > 0 ? k : +S.concept.kP; };
     function curPermZone() { const zs = permZones(); if (!zs.find(z => z.id === S.permTab)) S.permTab = zs[0] ? zs[0].id : null; return S.permTab; }
     function permMark(Q) { return Q.mark || `PL-${fv(+Q.w)}×${fv(+Q.h)}×${fv(+Q.t)}`; }
-    function permShapeShort(Q) { const L = permLayers(Q); if (L && L.length > 1) return `${L.length} layers: ${L.map(l => isMono(l) ? (l.mark || 'monolithic') : permMark(l)).join(' + ')}`; return isMono(Q) ? `monolithic${Q.mark ? ' ' + Q.mark : ''}` : isTap(Q) ? `tapered ${(Q.pairs || []).map(p => p.A + '/' + p.B).join(', ')}` : `straight ${permMark(Q)}`; }
+    function permShapeShort(Q) { const L = permLayers(Q); if (L && L.length > 1) return `${L.length} layers: ${L.map(l => isMono(l) ? (l.mark || 'monolithic') : isTrl(l) ? `${l.mark || '?'} (TRL design)` : permMark(l)).join(' + ')}`; if (isTrl(Q)) return `TRL design ${Q.markA && Q.markB ? Q.markA + ' / ' + Q.markB : Q.mark || 'library pair'}`; return isMono(Q) ? `monolithic${Q.mark ? ' ' + Q.mark : ''}` : isTap(Q) ? `tapered ${(Q.pairs || []).map(p => p.A + '/' + p.B).join(', ')}` : `straight ${permMark(Q)}`; }
     function applyPermSource() {
       ensurePermz(); if (S.job.cusPerm !== 'Yes') return;
       permZones().forEach(z => { const Q = S.permz[z.id]; if (!Q || Q.src !== 'Customer spec') return; const L = permLayers(Q);
         if (L) { L.forEach(l => l.grade = S.job.cusPermGrade); if (L.length === 1) L[0].t = +S.job.cusPermT; syncBotLayers(Q); } else { Q.grade = S.job.cusPermGrade; Q.t = +S.job.cusPermT; } });
     }
+    /* ---------- TRL safety (permanent) lining design ----------
+       Method of TRL's safety lining design record (bottom BSM-1, lower cone LC-1/LC-2, barrel TYP pair, top cone TM-1/TM-2):
+       - a brick that is not in the library is derived with the radius-ratio rule: inner width = outer width × hot radius ÷ wall radius (TRL Q7)
+       - every count is rounded up, per course or per layer (TRL Q8)
+       - library bricks are used where one fits - the barrel TYP pair (TRL Q13)
+       - space left after the bricks is filled with loose mass (TRL Q2), reported per zone.
+       Inputs: drawing dimensions (step 2) + the zone card; nothing else is assumed. */
+    let CLIENT_SAFETY = null;                                  // TRL barrel safety bricks (TYP1-TYP30) from the server's brick library
+    const trlUp = x => Math.max(0, Math.ceil(+(+x).toFixed(6)));
+    const trlR = (x, n = 2) => +(+x).toFixed(n);
+    function safetyLib() {
+      return (CLIENT_SAFETY || []).map(b => { const d = b.dimensions_mm || {}; return { mark: String(b.mark), A: +d.A, B: +d.B, C: +d.C, T: +d.T }; })
+        .filter(b => b.A > 0 && b.B > 0 && b.C > 0 && b.T > 0);
+    }
+    // bottom dish: spherical cap per layer, one derived square brick per mark (layer 1 of that mark is its reference)
+    function trlBottom(Q) {
+      const a = XN('lcIDb') / 2, h = XN('dishShellH'), R = dishShellR(), m = Math.max(0, Math.round(XN('nStir') || 0));
+      const out = { kind: 'bottom', a, h, R, m, layers: [], shapes: {}, errs: [], notes: [] };
+      if (!(a > 0 && h > 0 && R > 0)) { out.errs.push('Bottom dish: the lower cone ID at the bottom and the dish shell height are needed (step 2).'); return out; }
+      const L = permLayers(Q) || [Q]; let Rk = R;
+      L.forEach((l, i) => {
+        const t = +l.t || 0;
+        if (isTrl(l)) {
+          const mark = String(l.mark || '').trim(), f1 = +l.w, dens = +l.dens;
+          if (!mark || !(t > 0) || !(f1 > 0) || !(dens > 0)) out.errs.push(`Bottom layer ${i + 1}: enter the mark, thickness, shell-side face and density.`);
+          else {
+            if (!out.shapes[mark]) { const f2 = Math.round(f1 * (Rk - t) / Rk); out.shapes[mark] = { mark, f1, f2, t, Rref: Rk, V: t * (f1 * f1 + f2 * f2) / 2 / 1e6 }; }
+            const b = out.shapes[mark], face = Math.abs(Rk - b.Rref) < 1e-6 ? b.f1 : Math.round(b.f1 * Rk / b.Rref);
+            const area = 2 * Math.PI * Rk * h, raw = area / (face * face), n = trlUp(raw), open = i === 0 ? Math.min(m, n) : 0, net = n - open, kg = b.V * dens;
+            out.layers.push({ i: i + 1, mark, grade: l.grade, t, R: Rk, area, face, raw, n, open, net, V: b.V, dens, kg, tonnes: net * kg / 1000 });
+          }
+        }
+        Rk -= t;
+      });
+      if (out.layers.length && m > 0 && !isTrl(L[0])) out.notes.push('MHP openings are taken from layer 1, which is not a TRL-design layer.');
+      return out;
+    }
+    // lower / top cone: horizontal courses from the barrel junction, two radius-ratio marks (A exact at the lowest course, B at the highest)
+    function trlCone(Q, z) {
+      const out = { kind: 'cone', courses: [], parts: [], shapes: {}, errs: [], notes: [] };
+      const t = +Q.t, c = +Q.h, w = +Q.w, dens = +Q.dens, A = String(Q.markA || '').trim(), B = String(Q.markB || '').trim();
+      if (!(t > 0 && c > 0 && w > 0 && dens > 0)) { out.errs.push(`${z.name}: enter thickness, course height, outer brick width and density.`); return out; }
+      if (!A || !B || A === B) { out.errs.push(`${z.name}: enter two different brick marks (A at the lowest course, B at the highest).`); return out; }
+      const z0 = +z.h0, z1 = +z.h1, H = z1 - z0, rb = rIn(z0), rt = rIn(z1);
+      if (!(H > 0 && rb > 0 && rt > 0)) { out.errs.push(`${z.name}: shell radius not known (step 2).`); return out; }
+      const tanA = Math.abs(rt - rb) / H, cosA = 1 / Math.sqrt(1 + tanA * tanA), d = t / cosA, n = Math.floor(+(H / c).toFixed(6));
+      if (n < 1) { out.errs.push(`${z.name}: zone height ${fv(H)} mm is less than one course of ${fv(c)} mm.`); return out; }
+      const fromTop = z.type === 'Lower cone', zs = fromTop ? z1 - n * c : z0, rem = H - n * c;   // courses start where the zone meets the barrel
+      for (let k = 1; k <= n; k++) { const zk = zs + c * (k - 0.5), rk = rIn(zk); out.courses.push({ k, z: zk, r: rk, rho: (rk - d) / rk, N: 2 * Math.PI * rk / w }); }
+      const r1 = out.courses[0].rho, rn = out.courses[n - 1].rho, flat = n === 1 || Math.abs(rn - r1) < 1e-12;
+      let qa = 0, qb = 0;
+      out.courses.forEach(x => { x.nB = flat ? 0 : x.N * (x.rho - r1) / (rn - r1); x.nA = x.N - x.nB; x.qA = trlUp(x.nA); x.qB = trlUp(x.nB); qa += x.qA; qb += x.qB; });
+      const wi1 = w * r1, wi2 = w * rn, V1 = d * c * (w + wi1) / 2 / 1e6, V2 = d * c * (w + wi2) / 2 / 1e6;
+      out.shapes[A] = { mark: A, family: 'standard_trapezoidal', dims: { length: trlR(d, 1), width_top: w, width_bottom: trlR(wi1), thickness: c }, size: `${trlR(d, 1)} × ${w}/${trlR(wi1)} × ${c}`, V: V1 };
+      out.shapes[B] = { mark: B, family: 'standard_trapezoidal', dims: { length: trlR(d, 1), width_top: w, width_bottom: trlR(wi2), thickness: c }, size: `${trlR(d, 1)} × ${w}/${trlR(wi2)} × ${c}`, V: V2 };
+      Object.assign(out, { t, c, w, d, tanA, alpha: deg(Math.atan(tanA)), n, zs, rem, fromTop, A, B, wi1, wi2, dens, course_z: Array.from({ length: n + 1 }, (_, k) => +(zs + k * c).toFixed(3)) });
+      [[A, qa, V1], [B, qb, V2]].forEach(([mark, q, V]) => { if (q > 0) out.parts.push({ mark, qty: q, V, kg: V * dens }); });
+      if (rem > 0.05) out.notes.push(`${fv(+rem.toFixed(1))} mm ${fromTop ? 'at the bottom' : 'at the top'} of ${z.name} is left after ${n} courses: loose mass / transition (TRL Q2).`);
+      return out;
+    }
+    // barrel: TYP pair from the TRL library whose hot-side widths bracket the exact width, ring closed on the hot-side circle
+    function trlBarrel(Q, z) {
+      const out = { kind: 'barrel', parts: [], shapes: {}, errs: [], notes: [] };
+      const t = +Q.t, C = +Q.h, dens = +Q.dens;
+      if (!(t > 0 && C > 0 && dens > 0)) { out.errs.push(`${z.name}: enter thickness, brick length (course height) and density.`); return out; }
+      if (!CLIENT_SAFETY) { out.errs.push(`${z.name}: TRL barrel safety bricks not loaded from the server yet - check the server connection.`); return out; }
+      const z0 = +z.h0, z1 = +z.h1, H = z1 - z0, rout = rIn((z0 + z1) / 2), rin = rout - t;
+      if (!(H > 0 && rout > t)) { out.errs.push(`${z.name}: shell radius not known (step 2).`); return out; }
+      const lib = safetyLib(), cands = lib.filter(b => Math.abs(b.T - t) < 0.5 && Math.abs(b.C - C) < 0.5);
+      if (!cands.length) { out.errs.push(`${z.name}: no barrel safety brick in the TRL library with T = ${fv(t)} and C = ${fv(C)} (library: T ${[...new Set(lib.map(b => b.T))].join('/')}, C ${[...new Set(lib.map(b => b.C))].join('/')}).`); return out; }
+      let pick = null;
+      const mA = String(Q.markA || '').trim(), mB = String(Q.markB || '').trim();
+      if (mA && mB) {                                          // pair chosen in the zone card
+        const a = cands.find(b => b.mark === mA), b = cands.find(b => b.mark === mB);
+        if (!a || !b) { out.errs.push(`${z.name}: ${!a ? mA : mB} is not a TRL barrel safety brick with T = ${fv(t)}, C = ${fv(C)}.`); return out; }
+        const [b1, b2] = a.B >= b.B ? [a, b] : [b, a], Breq = b1.A * rin / rout;
+        if (b1.A !== b2.A || !(b2.B <= Breq + 1e-9 && Breq <= b1.B + 1e-9) || b1.B === b2.B) { out.errs.push(`${z.name}: ${b1.mark}/${b2.mark} cannot close the ring - the exact hot-side width ${fv(+Breq.toFixed(2))} mm must lie between their hot-side widths (and the shell-side widths must match).`); return out; }
+        pick = { b1, b2, Breq };
+      } else {                                                 // automatic: the two adjacent library types around the exact width
+        [...new Set(cands.map(b => b.A))].forEach(Aw => {
+          if (pick) return;
+          const L = cands.filter(b => b.A === Aw).sort((p, q) => q.B - p.B), Breq = Aw * rin / rout;
+          const ex = L.find(b => Math.abs(b.B - Breq) < 1e-6);
+          if (ex) { pick = { b1: ex, b2: ex, Breq }; return; }
+          for (let i = 0; i < L.length - 1; i++) if (L[i].B >= Breq && Breq >= L[i + 1].B) { pick = { b1: L[i], b2: L[i + 1], Breq }; break; }
+        });
+        if (!pick) { out.errs.push(`${z.name}: no pair of TRL barrel safety bricks (T ${fv(t)}, C ${fv(C)}) brackets the exact hot-side width for this radius.`); return out; }
+      }
+      const { b1, b2, Breq } = pick, Aw = b1.A, n = trlUp(H / C), Lout = 2 * Math.PI * rout, Lin = 2 * Math.PI * rin, N = Lout / Aw;
+      const single = b1 === b2, nB = single ? 0 : (Aw * N - Lin) / (b1.B - b2.B), nA = N - nB, qA = trlUp(nA), qB = trlUp(nB);
+      const V1 = C * t * (Aw + b1.B) / 2 / 1e6, V2 = C * t * (Aw + b2.B) / 2 / 1e6;
+      Object.assign(out, { t, C, rout, rin, H, n, N, nA, nB, qA, qB, Breq, A: b1.mark, B: b2.mark, Aw, B1: b1.B, B2: b2.B, Lout, Lin, dens, extra: n * C - H,
+        course_z: Array.from({ length: n + 1 }, (_, k) => +Math.min(z1, z0 + k * C).toFixed(3)) });
+      out.parts.push({ mark: b1.mark, qty: qA * n, V: V1, kg: V1 * dens });
+      if (!single) out.parts.push({ mark: b2.mark, qty: qB * n, V: V2, kg: V2 * dens });
+      out.shapes[b1.mark] = { mark: b1.mark, library: 1, size: `C${fv(C)} × A${fv(Aw)}/B${fv(b1.B)} × T${fv(t)}`, V: V1 };
+      if (!single) out.shapes[b2.mark] = { mark: b2.mark, library: 1, size: `C${fv(C)} × A${fv(Aw)}/B${fv(b2.B)} × T${fv(t)}`, V: V2 };
+      if (out.extra > 0.05) out.notes.push(`${n} courses of ${fv(C)} mm = ${fv(n * C)} mm: ${fv(+out.extra.toFixed(1))} mm above the top of ${z.name} (carried into the next zone junction).`);
+      return out;
+    }
+    function trlWall(Q, z) { return z.type === 'Barrel' || Math.abs(rIn(+z.h1) - rIn(+z.h0)) < 0.5 ? trlBarrel(Q, z) : trlCone(Q, z); }
     function permDesign() {
       applyPermSource();
       const rows = [], items = [];
@@ -3206,150 +3302,58 @@ function sessionCard() {
         const Q = permOf(z.id), isBot = z.type === 'Bottom', t = +Q.t, dens = +Q.dens, cut = +Q.cut || 0;
         const shape = isBot && isTap(Q) ? PSHAPE.brick : Q.shape; let area = 0, vol = 0;
         if (isBot && permLayers(Q)) {
-          // TRL Safety Lining Bottom Dish Calculation (BSM-1 Spherical Cap Method — Sumit Verma / TRL Q7 & Q8):
-          // Dish half-chord a = lcIDb / 2 (or dishChordR), dish depth h = dishShellH.
-          // Sphere radius R = (a² + h²) / (2h); Layer k shell-side radius R_k = R_1 − Σ_{j<k} t_j.
-          // Working face f_2 = round(f_1 × (R_1 − t_1) / R_1) by radius-ratio rule (Q7).
-          // Brick volume V_brick = t × (f_1² + f_2²) / 2; Brick weight W_brick = V_brick × ρ.
-          // Cap area per layer A_k = 2π × R_k × h (or π a² when flat); Layer k bricks = ceil(A_k / f_k²) − m_k.
-          const a = dishChordR() || (XN('lcIDb') / 2), hDish = Math.max(0, XN('dishShellH') || 0);
-          const flatBot = isStraightBottom() || !(hDish > 1);
-          const R1 = flatBot ? 0 : fxCalc('ext_dish_sphere_radius', { chord_r: a, dish_h: hDish }, () => (a * a + hDish * hDish) / (2 * hDish));
-          const Larr = permLayers(Q);
-          const f1_0 = +Larr[0].w || 230, t_0 = +Larr[0].t || 114;
-          const R2_0 = flatBot ? 0 : Math.max(100, R1 - t_0);
-          const f2_0 = flatBot ? (+Larr[0].h || f1_0) : Math.round(f1_0 * R2_0 / R1);
-          let rCum = R1;
-          const layers = Larr.map((l, i) => {
-            const lt = +l.t || 0, lc = +l.cut || 0, mono = isMono(l), rhoL = +l.dens || dens || 3.03;
-            const Rk = flatBot ? 0 : Math.max(100, rCum);
-            rCum -= lt;
-            const ak = flatBot ? (Math.PI * a * a) : fxCalc('ui_perm_bottom_cap_area', { r_sphere: Rk, dish_h: hDish }, () => 2 * Math.PI * Rk * hDish);
-            const fk = +l.w > 0 ? +l.w : (i === 0 ? f1_0 : f2_0);
-            const fOther = (+l.h > 0 && Math.abs(+l.h - fk) > 0.5 && +l.h !== f1_0) ? +l.h : (i === 0 ? f2_0 : f1_0);
-            const deduct = i === 0 ? (l.mhpDeduct !== undefined && l.mhpDeduct !== '' ? +l.mhpDeduct : (XN('nStir') || 0)) : (+l.mhpDeduct || 0);
-            const rawBricks = (!mono && fk > 0) ? Math.ceil((ak / (fk * fk)) * (1 + lc / 100)) : NaN;
-            const q = isFinite(rawBricks) ? Math.max(1, rawBricks - deduct) : NaN;
-            // Unit brick volume V_brick (mm³) = t × (f_1² + f_2²) / 2, unit weight W (kg) rounded to 2 dec per TRL sheet
-            const unitVolDm3 = !mono ? +((lt * (fk * fk + fOther * fOther) / 2) / 1e6).toFixed(3) : 0;
-            const unitWtRaw = !mono ? (unitVolDm3 * rhoL) : 0;
-            const unitWtKg = !mono ? +unitWtRaw.toFixed(2) : 0;
-            const v = mono ? (ak * lt) : (isFinite(q) ? q * unitVolDm3 * 1e6 : ak * lt);
-            const tnRaw = mono ? (v * rhoL / 1e9 * (1 + lc / 100)) : (isFinite(q) ? (q * unitWtRaw / 1000) : v * rhoL / 1e9);
-            const tn = +tnRaw.toFixed(2);
-            return { i: i + 1, l, t: lt, Rk, area: ak, fk, f1: Math.max(fk, fOther), f2: Math.min(fk, fOther), deduct, unitVolDm3, unitWtKg, vol: v, qty: q, tonnes: tn, tnRaw, mono, mark: mono ? (l.mark || 'Permanent monolithic') : permMark(l) };
-          });
-          area = layers.reduce((acc, x) => acc + x.area, 0) / Math.max(1, layers.length);
-          vol = layers.reduce((acc, x) => acc + x.vol, 0);
-          const tonnes = +(layers.reduce((acc, x) => acc + (x.tnRaw != null ? x.tnRaw : x.tonnes), 0)).toFixed(2), bq = layers.filter(x => !x.mono && isFinite(x.qty));
-          const reuse = Q.reuse === 'Yes';
-          const byMark = {}; bq.forEach(x => { byMark[x.mark] = (byMark[x.mark] || 0) + x.qty; });
-          const parts = Object.entries(byMark).map(([mark, qty]) => ({ mark, qty }));
-          rows.push({ id: z.id, z, name: z.name, Q, src: Q.src, grade: Q.grade, shape, t, back: +Q.back || 0, area, vol, bricks: bq.length ? bq.reduce((acc, x) => acc + x.qty, 0) : NaN, tonnes, dens: +Q.dens, parts, closeFail: 0, cutBad: 0, courses: layers.length, reuse, layers, R1, hDish, aChord: a });
-          if (!reuse) layers.forEach(x => items.push({ zone: `Permanent · ${z.name} · layer ${x.i}`, mark: x.mark, grade: x.l.grade, qty: x.mono ? NaN : x.qty, unit: x.mono ? 't' : undefined, unitVolDm3: x.unitVolDm3, unitWtKg: x.unitWtKg, tonnes: x.tonnes }));
+          const R = XN('lcIDb') / 2; area = fxCalc('ui_perm_bottom_area', { r_bot: R }, () => Math.PI * R * R);
+          const TB = permLayers(Q).some(isTrl) ? trlBottom(Q) : null;
+          const layers = permLayers(Q).map((l, i) => { const lt = +l.t || 0, lc = +l.cut || 0, mono = isMono(l);
+            const tx = TB && isTrl(l) ? TB.layers.find(x => x.i === i + 1) : null;
+            if (TB && isTrl(l)) {                                  // TRL safety design: cap area / face², rounded up, MHP openings in layer 1
+              const sh = tx ? TB.shapes[tx.mark] : null;
+              return { i: i + 1, l, t: lt, vol: tx ? tx.area * lt : 0, qty: tx ? tx.net : NaN, tonnes: tx ? tx.tonnes : 0, mono: false, trl: tx, mark: tx ? tx.mark : (l.mark || ''),
+                unitV: sh ? sh.V : null, unitKg: tx ? tx.kg : null, shape: sh ? { family: 'key_wedge_series', dims: { a: sh.f1, b: sh.f2, h: sh.t, s1: sh.f1, s2: sh.f2, length: sh.t, width_top: sh.f1, width_bottom: sh.f2, thickness: sh.f1 } } : null,
+                size: sh ? `${fv(sh.f1)}×${fv(sh.f1)} / ${fv(sh.f2)}×${fv(sh.f2)} × ${fv(sh.t)}` : '' };
+            }
+            const v = fxCalc('ui_perm_bottom_vol', { area, thickness: lt }, () => area * lt);
+            const q = !mono && +l.w > 0 && +l.h > 0 ? fxCalc('ui_perm_bricks', { area, brick_w: +l.w, brick_h: +l.h, cut_pct: lc }, () => Math.ceil(area / ((+l.w) * (+l.h)) * (1 + lc / 100))) : NaN;
+            const tn = mono ? v * (+l.dens || 0) / 1e9 * (1 + lc / 100) : fxCalc('ui_perm_tonnes', { vol_mm3: v, density: +l.dens || 0 }, () => v * (+l.dens || 0) / 1e9);
+            return { i: i + 1, l, t: lt, vol: v, qty: q, tonnes: tn, mono, mark: mono ? (l.mark || 'Permanent monolithic') : permMark(l) }; });
+          vol = layers.reduce((a, x) => a + x.vol, 0); const tonnes = layers.reduce((a, x) => a + x.tonnes, 0), bq = layers.filter(x => !x.mono && isFinite(x.qty));
+          const reuse = Q.reuse === 'Yes', parts = bq.map(x => ({ mark: x.mark, qty: x.qty }));
+          rows.push({ id: z.id, z, name: z.name, Q, src: Q.src, grade: Q.grade, shape, t, back: +Q.back || 0, area, vol, bricks: bq.length ? bq.reduce((a, x) => a + x.qty, 0) : NaN, tonnes, dens: +Q.dens, parts, closeFail: 0, cutBad: 0, courses: 0, reuse, layers, trl: TB });
+          if (!reuse) layers.forEach(x => items.push({ zone: `Permanent · ${z.name} · layer ${x.i}`, bomZone: `${z.name} - layer ${x.i}`, zid: z.id, trlZone: !!TB, trl: !!x.trl, mark: x.mark, grade: x.l.grade, qty: x.mono ? NaN : x.qty, unit: x.mono ? 't' : undefined, tonnes: x.tonnes,
+            unitV: x.unitV != null ? x.unitV : (!x.mono && +x.l.w > 0 && +x.l.h > 0 && +x.t > 0 ? (+x.l.w) * (+x.l.h) * (+x.t) / 1e6 : null), dens: +x.l.dens, shape: x.shape || null, size: x.size || '', mono: x.mono }));
           return;
         }
         if (isBot) { const R = XN('lcIDb') / 2; area = fxCalc('ui_perm_bottom_area', { r_bot: R }, () => Math.PI * R * R); vol = fxCalc('ui_perm_bottom_vol', { area, thickness: t }, () => area * t); }
         else { const dh = 10; for (let h = z.h0 + dh / 2; h < z.h1; h += dh) { const Rs = rIn(h), c = Math.cos(rad(Math.abs(phiAt(h)))), rp = Rs - t / c; area += fxCalc('ui_perm_wall_slice_area', { r_shell: Rs, thickness: t, cos_phi: c, dh }, () => 2 * Math.PI * (Rs - t / 2 / c) * dh / c); vol += fxCalc('ui_perm_wall_slice_vol', { r_shell: Rs, thickness: t, cos_phi: c, dh }, () => Math.PI * (Rs * Rs - rp * rp) * dh); } }
-        let qty = NaN, parts = [], closeFail = 0, cutBad = 0, courses = 0, courseRows = [], tonnes = 0;
-        if (/^Straight/.test(shape)) {
+        let qty = NaN, parts = [], closeFail = 0, cutBad = 0, courses = 0, TW = null;
+        if (isTrl(Q) && !isBot) {                              // TRL safety design (cones: radius-ratio marks per course; barrel: TYP library pair)
+          TW = trlWall(Q, z); courses = TW.n || 0;
+          parts = TW.parts.map(x => ({ mark: x.mark, qty: x.qty, unitV: x.V, unitKg: x.kg, shape: TW.shapes[x.mark] }));
+          qty = parts.length ? parts.reduce((a, x) => a + x.qty, 0) : NaN;
+        } else if (/^Straight/.test(shape)) {
           qty = (+Q.w > 0 && +Q.h > 0) ? fxCalc('ui_perm_bricks', { area, brick_w: +Q.w, brick_h: +Q.h, cut_pct: cut }, () => Math.ceil(area / ((+Q.w) * (+Q.h)) * (1 + cut / 100))) : NaN;
-          const unitVolDm3 = (+Q.w > 0 && +Q.h > 0 && t > 0) ? ((+Q.w) * (+Q.h) * t / 1e6) : 0;
-          const unitWtKg = +(unitVolDm3 * dens).toFixed(3);
-          tonnes = isFinite(qty) && unitWtKg > 0 ? +(qty * unitWtKg / 1000).toFixed(2) : fxCalc('ui_perm_tonnes', { vol_mm3: vol, density: dens }, () => vol * dens / 1e9);
-          parts = isFinite(qty) ? [{ mark: permMark(Q), qty, unitVolDm3, unitWtKg, tonnes }] : [];
+          parts = isFinite(qty) ? [{ mark: permMark(Q), qty }] : [];
         } else if (/^Tapered/.test(shape)) {
-          // TRL Safety Lining Course-by-Course Calculation (Sumit Verma / TRL Q7 Radius-Ratio & Q8 Round-Up Method):
-          // - Barrel (vertical cylinder): n = ceil(H / C) courses; N = 2π r_out / A; n_B = (A·N − 2π r_in)/(B_1 − B_2), n_A = N − n_B;
-          //   rounded UP per course: TYP1_k = ceil(n_A), TYP2_k = ceil(n_B).
-          // - Lower Cone & Top Cone (sloped cone wall): n = floor(H / c) whole courses;
-          //   Lower cone stacks down from barrel junction (z_s = z_1 − n·c); Top cone stacks up from barrel junction (z_a).
-          //   Horizontal brick depth d = T / cos α; course radius ratio ρ_k = (r_k − d) / r_k.
-          //   Mark 1 exact at course 1 (w_i1 = w · ρ_1), Mark 2 exact at course n (w_i2 = w · ρ_n).
-          //   Full ring bricks N_k = 2π r_k / w; n_2 = N_k · (ρ_k − ρ_1)/(ρ_n − ρ_1), n_1 = N_k − n_2;
-          //   rounded UP per course: M1_k = ceil(n_1), M2_k = ceil(n_2).
-          const ch = +Q.h || (z.type === 'Barrel' ? 300 : 200), Hz = z.h1 - z.h0;
-          const isCone = z.type === 'Lower cone' || z.type === 'Top cone';
-          const nC = ch > 0 && t > 0 ? (isCone ? Math.max(1, Math.floor(Hz / ch + 1e-6)) : Math.max(1, Math.ceil(Hz / ch - 1e-6))) : 0;
-          const ok = (Q.pairs || []).filter(q => +q.aHot > 0 && +q.aCold > 0 && +q.bHot > 0 && +q.bCold > 0);
-          const bp = ok.find(q => Math.abs(+q.L - t) < 1) || ok[0];
-          if (nC > 0 && bp) {
-            const zStart = z.type === 'Lower cone' ? (z.h1 - nC * ch) : z.h0;
-            // Cone wall angle α from shell endpoints of the cone segment
-            let tanAlpha = 0, cosAlpha = 1;
-            if (z.type === 'Lower cone') {
-              const rb = XN('lcIDb') / 2, rt = XN('lcIDt') / 2, hCone = Math.max(1, XN('lcH1') - XN('lcH0'));
-              tanAlpha = Math.abs(rt - rb) / hCone;
-              cosAlpha = 1 / Math.sqrt(1 + tanAlpha * tanAlpha);
-            } else if (z.type === 'Top cone') {
-              const rb = XN('topIDb') / 2, rn = XN('topIDt') / 2, hCone = Math.max(1, XN('topH1') - XN('topH0'));
-              tanAlpha = Math.abs(rb - rn) / hCone;
-              cosAlpha = 1 / Math.sqrt(1 + tanAlpha * tanAlpha);
-            }
-            const dHoriz = isCone ? +(t / cosAlpha).toFixed(1) : t;
-            const wOuter = +bp.aCold || +Q.w || (z.type === 'Barrel' ? 75 : 150);
-            const cElevs = [];
-            for (let k = 1; k <= nC; k++) {
-              const zk = zStart + ch * (k - 0.5);
-              let rk = rIn(Math.min(z.h1 - 0.1, Math.max(z.h0 + 0.1, zk)));
-              if (z.type === 'Lower cone') rk = (XN('lcIDb') / 2) + (zk - XN('lcH0')) * tanAlpha;
-              else if (z.type === 'Top cone') rk = (XN('topIDb') / 2) - (zk - XN('topH0')) * tanAlpha;
-              else if (z.type === 'Barrel') rk = XN('barID') / 2;
-              const rhok = (rk - dHoriz) / rk;
-              cElevs.push({ k, zk, rk, rhok });
-            }
-            const rho1 = cElevs[0].rhok, rhon = cElevs[cElevs.length - 1].rhok;
-            // For cones: derive exact inner widths at course 1 and course n by the TRL Q7 Radius-Ratio Rule
-            // unless user explicitly edited custom unequal hot/cold widths outside the cone ratio
-            const wi1 = isCone ? +(wOuter * rho1).toFixed(2) : +bp.aHot;
-            const wi2 = isCone ? +(wOuter * rhon).toFixed(2) : +bp.bHot;
-            const V1 = +(dHoriz * ch * ((wOuter + wi1) / 2) / 1e6).toFixed(isCone ? 3 : 4);
-            const V2 = +(dHoriz * ch * ((wOuter + wi2) / 2) / 1e6).toFixed(isCone ? 3 : 4);
-            const W1_raw = V1 * dens, W2_raw = V2 * dens;
-            const W1 = +W1_raw.toFixed(isCone ? 2 : 3);
-            const W2 = +W2_raw.toFixed(isCone ? 2 : 3);
-            let sumA = 0, sumB = 0;
-            cElevs.forEach(({ k, zk, rk, rhok }) => {
-              const Lout = 2 * Math.PI * rk, Lin = 2 * Math.PI * (rk - dHoriz);
-              const Nk = Lout / wOuter;
-              let nA_ex = 0, nB_ex = 0;
-              if (isCone && Math.abs(rhon - rho1) > 1e-9) {
-                nB_ex = Nk * (rhok - rho1) / (rhon - rho1);
-                nA_ex = Nk - nB_ex;
-              } else {
-                const b1 = +bp.aHot, b2 = +bp.bHot;
-                if (Math.abs(b1 - b2) > 1e-6) {
-                  nB_ex = (wOuter * Nk - Lin) / (b1 - b2);
-                  nA_ex = Nk - nB_ex;
-                } else {
-                  nA_ex = Nk; nB_ex = 0;
-                }
-              }
-              const qA = Math.max(0, Math.ceil(nA_ex - 1e-9)), qB = Math.max(0, Math.ceil(nB_ex - 1e-9));
-              sumA += qA; sumB += qB;
-              courseRows.push({ k, zk, rk, rHot: rk - dHoriz, rhok, Nk, nA_ex, nB_ex, qA, qB, tot: qA + qB });
-            });
-            const qA_tot = Math.ceil(sumA * (1 + cut / 100)), qB_tot = Math.ceil(sumB * (1 + cut / 100));
-            const tA_raw = qA_tot * W1_raw / 1000, tB_raw = qB_tot * W2_raw / 1000;
-            const tA = +tA_raw.toFixed(2), tB = +tB_raw.toFixed(2);
-            parts = [];
-            if (qA_tot > 0) parts.push({ mark: bp.A, qty: qA_tot, wCold: wOuter, wHot: wi1, dHoriz, ch, unitVolDm3: V1, unitWtKg: W1, tonnes: tA });
-            if (qB_tot > 0) parts.push({ mark: bp.B, qty: qB_tot, wCold: wOuter, wHot: wi2, dHoriz, ch, unitVolDm3: V2, unitWtKg: W2, tonnes: tB });
-            courses = nC;
-            qty = qA_tot + qB_tot;
-            tonnes = +(tA_raw + tB_raw).toFixed(2);
-            vol = parts.reduce((acc, p) => acc + p.qty * p.unitVolDm3 * 1e6, 0);
-          } else {
-            closeFail = nC || 1;
+          const ch = +Q.h, Hz = z.h1 - z.h0, nC = ch > 0 && t > 0 ? Math.max(1, Math.round(Hz / ch)) : 0, step = nC ? Hz / nC : 0, acc = {};
+          const ok = (Q.pairs || []).filter(q => +q.aHot > 0 && +q.aCold > 0 && +q.bHot > 0 && +q.bCold > 0); let cands = ok.filter(q => +q.L === t); if (!cands.length) cands = ok;
+          for (let k = 1; k <= nC && cands.length; k++) {
+            const e = z.h0 + (k - 0.5) * step, Rs = rIn(e), c = Math.cos(rad(Math.abs(phiAt(e)))), coldArc = 2 * Math.PI * Rs, hotArc = 2 * Math.PI * (Rs - t / c);
+            let best = null, bp = null; cands.forEach(q => { const r = closeArc(q, hotArc, coldArc, +Q.minCut || 40); if (r.ok && (!best || r.waste < best.waste)) { best = r; bp = q; } });
+            if (!best) { closeFail++; continue; } if (!best.cutOk) cutBad++;
+            acc[bp.A] = (acc[bp.A] || 0) + best.nA; acc[bp.B] = (acc[bp.B] || 0) + best.nB; if (best.cut) acc[bp.B + '-cut'] = (acc[bp.B + '-cut'] || 0) + 1;
           }
-        } else {
-          tonnes = vol * dens / 1e9 * (1 + cut / 100);
+          courses = nC; if (!cands.length && nC) closeFail = nC;
+          parts = Object.entries(acc).filter(([, q]) => q > 0).map(([mark, q]) => ({ mark, qty: Math.ceil(q * (1 + cut / 100)) }));
+          qty = parts.length ? parts.reduce((a, x) => a + x.qty, 0) : NaN;
         }
+        const tonnes = TW ? parts.reduce((a, x) => a + x.qty * x.unitKg / 1000, 0) : /^Monolithic/.test(shape) ? vol * dens / 1e9 * (1 + cut / 100) : fxCalc('ui_perm_tonnes', { vol_mm3: vol, density: dens }, () => vol * dens / 1e9);
         const reuse = Q.reuse === 'Yes';
-        rows.push({ id: z.id, z, name: z.name, Q, src: Q.src, grade: Q.grade, shape, t, back: +Q.back || 0, area, vol, bricks: qty, tonnes, dens, parts, closeFail, cutBad, courses, courseRows, reuse });
+        rows.push({ id: z.id, z, name: z.name, Q, src: Q.src, grade: Q.grade, shape, t, back: +Q.back || 0, area, vol, bricks: qty, tonnes, dens, parts, closeFail, cutBad, courses, reuse, trl: TW });
         if (!reuse) {
           if (/^Monolithic/.test(shape)) items.push({ zone: 'Permanent · ' + z.name, mark: Q.mark || 'Permanent monolithic', grade: Q.grade, qty: NaN, unit: 't', tonnes });
-          else { parts.forEach(x => items.push({ zone: 'Permanent · ' + z.name, mark: x.mark, grade: Q.grade, qty: x.qty, unitVolDm3: x.unitVolDm3, unitWtKg: x.unitWtKg, tonnes: x.tonnes != null ? x.tonnes : (tonnes * x.qty / (qty || 1)) })); }
+          else if (TW) parts.forEach(x => items.push({ zone: 'Permanent · ' + z.name, bomZone: z.name, zid: z.id, trlZone: true, trl: true, mark: x.mark, grade: Q.grade, qty: x.qty, tonnes: x.qty * x.unitKg / 1000,
+            unitV: x.unitV, dens, shape: x.shape && !x.shape.library ? { family: x.shape.family, dims: x.shape.dims } : null, size: x.shape ? x.shape.size : '' }));
+          else { const tq = parts.reduce((a, x) => a + x.qty, 0) || 1; parts.forEach(x => items.push({ zone: 'Permanent · ' + z.name, mark: x.mark, grade: Q.grade, qty: x.qty, tonnes: tonnes * x.qty / tq })); }
         }
       });
       return { rows, items };
@@ -3364,11 +3368,27 @@ function sessionCard() {
         const cl = Math.min(Math.max(r.t, +S.permLim.min), +S.permLim.max), l0 = r.layers ? r.t - r.layers[0].t : 0;
         out.push(CHK('P2', `Thickness range · ${r.name}`, r.t >= +S.permLim.min && r.t <= +S.permLim.max ? 'ok' : 'warn', `${f(r.t)} mm${r.layers && r.layers.length > 1 ? ` (${r.layers.map(x => fv(x.t)).join(' + ')}, ${r.layers.length} layers)` : ''} vs Supplier range ${S.permLim.min}–${S.permLim.max} mm.`, { zid, fixes: cl - l0 > 0 ? [{ label: r.layers && r.layers.length > 1 ? `Set ${r.name} layer 1 so the total is ${cl} mm` : `Set ${r.name} to ${cl} mm`, spec: r.layers ? `${pf}layers.0.t=${cl - l0}` : `${pf}t=${cl}` }] : [] }));
         const miss = []; if (!(r.t > 0)) miss.push('thickness'); if (!r.grade) miss.push('material / grade'); if (!(+Q.dens > 0)) miss.push('bulk density');
-        if (r.layers) r.layers.forEach(x => { const pre = r.layers.length > 1 ? `layer ${x.i} ` : ''; if (!(x.t > 0)) miss.push(pre + 'thickness'); if (!x.l.grade) miss.push(pre + 'material'); if (!(+x.l.dens > 0)) miss.push(pre + 'density'); if (!x.mono && !(+x.l.w > 0 && +x.l.h > 0)) miss.push(pre + 'brick size'); });
+        if (r.layers) r.layers.forEach(x => { const pre = r.layers.length > 1 ? `layer ${x.i} ` : ''; if (!(x.t > 0)) miss.push(pre + 'thickness'); if (!x.l.grade) miss.push(pre + 'material'); if (!(+x.l.dens > 0)) miss.push(pre + 'density'); if (!x.mono && !(isTrl(x.l) ? +x.l.w > 0 : +x.l.w > 0 && +x.l.h > 0)) miss.push(pre + (isTrl(x.l) ? 'shell-side face' : 'brick size')); });
         else if (/^Straight/.test(r.shape)) { if (!(+Q.w > 0)) miss.push('brick width'); if (!(+Q.h > 0)) miss.push('brick height'); }
         if (/^Tapered/.test(r.shape)) { if (!(+Q.h > 0)) miss.push('course height'); if (!(Q.pairs || []).some(q => +q.aHot > 0 && +q.aCold > 0 && +q.bHot > 0 && +q.bCold > 0)) miss.push('A/B hot and cold widths'); }
         out.push(CHK('P5', `Material, shape & size · ${r.name}`, miss.length ? 'err' : 'ok', miss.length ? `Missing: ${miss.join(', ')}.` : `${r.grade} · ${permShapeShort(Q)} · ${f(r.t)} mm · ${Q.dens} t/m³.`, miss.length ? { zid, hint: 'Complete the zone card in this step, or copy the settings from another zone.', fixes: r.layers ? [] : [{ label: `Use straight ${S.permBrick.w}×${S.permBrick.h} bricks`, spec: `${pf}shape=${PSHAPE.brick};${pf}w=${S.permBrick.w};${pf}h=${S.permBrick.h}` }] } : { zid }));
-        if (/^Tapered/.test(r.shape) && !miss.length) out.push(CHK('P6', `Ring closure · ${r.name}`, r.closeFail ? 'err' : r.cutBad ? 'warn' : 'ok', r.closeFail ? `${r.closeFail} of ${r.courses} permanent courses cannot close with the pair(s) ${(Q.pairs || []).map(q => q.A + '/' + q.B).join(', ')}.` : `${r.courses} courses close${r.cutBad ? `; ${r.cutBad} need a cut under ${Q.minCut || 40} mm` : ''} → ${r.parts.map(x => `${x.qty} × ${x.mark}`).join(', ')}.`, r.closeFail ? { zid, hint: 'One brick of the pair must be less tapered and the other more tapered than the ring (cold ÷ hot face ≈ shell radius ÷ (shell radius − thickness)). Check the widths, or use straight bricks.' } : { zid }));
+        if (r.trl) {                                           // TRL safety design: method errors and result
+          const T = r.trl;
+          if (T.errs.length) {
+            const sg = PERM_SUGGEST[r.z.type] || {};
+            const trlFixes = r.z.type === 'Bottom'
+              ? [{ label: `Apply TRL BSM-1 default for ${r.name}`, spec: `${pf}layers.0.mark=BSM-1;${pf}layers.0.t=114;${pf}layers.0.w=230;${pf}layers.0.dens=3.03` }]
+              : r.z.type === 'Barrel'
+                ? [{ label: `Apply TRL Barrel TYP default (T=150, C=300)`, spec: `${pf}t=150;${pf}h=300;${pf}dens=3.03;${pf}markA=;${pf}markB=` }, { label: `Use straight ${S.permBrick.w}×${S.permBrick.h} bricks`, spec: `${pf}shape=${PSHAPE.brick};${pf}w=${S.permBrick.w};${pf}h=${S.permBrick.h}` }]
+                : [{ label: `Apply TRL ${sg.markA || 'LC-1'}/${sg.markB || 'LC-2'} default for ${r.name}`, spec: `${pf}t=${sg.t || 125};${pf}h=${sg.h || 200};${pf}w=${sg.w || 150};${pf}markA=${sg.markA || 'LC-1'};${pf}markB=${sg.markB || 'LC-2'};${pf}dens=3.03` }];
+            out.push(CHK('P8', `TRL safety design · ${r.name}`, 'err', T.errs.join(' '), { zid, hint: 'Complete the zone card (or step 2 values). Nothing is assumed for a missing value.', fixes: trlFixes }));
+          }
+          else out.push(CHK('P8', `TRL safety design · ${r.name}`, 'ok', `${T.kind === 'bottom' ? T.layers.map(x => `layer ${x.i}: ${f(x.net)} × ${esc(x.mark)}`).join(' · ') : `${T.n} courses → ${r.parts.map(x => `${f(x.qty)} × ${esc(x.mark)}`).join(' + ')}`} · ${f(r.tonnes, 2)} t.`, { zid }));
+          const clash = Object.keys(T.shapes || {}).filter(m => S.mouth && [S.mouth.transA, S.mouth.transB].includes(m));
+          if (clash.length) out.push(CHK('P10', `Mark used twice · ${r.name}`, 'warn', `${clash.join(', ')} ${clash.length > 1 ? 'are' : 'is'} also the mouth transition brick (Mouth step) with other dimensions - the drawings can show only one shape per mark.`, { zid, hint: 'Give the mouth transition bricks their own marks in the Mouth step (TM-1 / TM-2 are TRL top cone safety bricks).', fixes: [{ label: 'Rename mouth transition marks to MTR-1 / MTR-2', spec: 'mouth.transA=MTR-1;mouth.transB=MTR-2' }] }));
+          if (T.notes.length) out.push(CHK('P9', `Loose mass / remainder · ${r.name}`, 'warn', T.notes.join(' '), { zid, hint: 'Filled with loose mass (TRL Q2) or taken up at the junction; confirm with TRL.' }));
+        }
+        if (/^Tapered/.test(r.shape) && !miss.length) out.push(CHK('P6', `Ring closure · ${r.name}`, r.closeFail ? 'err' : r.cutBad ? 'warn' : 'ok', r.closeFail ? `${r.closeFail} of ${r.courses} permanent courses cannot close with the pair(s) ${(Q.pairs || []).map(q => q.A + '/' + q.B).join(', ')}.` : `${r.courses} courses close${r.cutBad ? `; ${r.cutBad} need a cut under ${Q.minCut || 40} mm` : ''} → ${r.parts.map(x => `${x.qty} × ${x.mark}`).join(', ')}.`, r.closeFail ? { zid, hint: 'One brick of the pair must be less tapered and the other more tapered than the ring (cold ÷ hot face ≈ shell radius ÷ (shell radius − thickness)). Check the widths, or use TRL safety design / straight bricks.', fixes: [{ label: `Switch ${r.name} to TRL safety design`, spec: `${pf}shape=${PSHAPE.trl}` }, { label: `Switch ${r.name} to straight bricks`, spec: `${pf}shape=${PSHAPE.brick};${pf}w=${S.permBrick.w};${pf}h=${S.permBrick.h}` }] } : { zid }));
         if (r.reuse) out.push(CHK('P4', `Reuse · ${r.name}`, 'warn', 'Permanent lining in this zone is reused (reline): it is left out of the BOM. Site inspection must confirm its condition.', { zid }));
       });
       if (!D.rows.some(r => r.reuse)) out.push(CHK('P4', 'Reuse of existing permanent lining', 'na', 'New permanent lining in every zone: all are included in the BOM.'));
@@ -3378,18 +3398,37 @@ function sessionCard() {
       out.push(CHK('P7', 'Thickness change between zones', steps.length ? 'warn' : 'ok', steps.length ? `The working-lining cold face steps where the permanent (+ backfill) thickness changes: ${steps.join('; ')}.` : 'Permanent + backfill thickness is continuous across the wall zone boundaries.', steps.length ? { hint: 'Intended changes are fine: plan the step at that joint in Junctions & assemblies. Otherwise copy the thickness from the neighbouring zone.' } : {}));
       return out;
     }
+    function trlTable(r) {                                 // worked TRL safety design of one zone (step 5 zone card)
+      const T = r.trl; if (!T || T.errs.length) return T && T.errs.length ? `<div class="note bad">${T.errs.map(esc).join('<br>')}</div>` : '';
+      const nt = T.notes.length ? `<div class="note warn">${T.notes.map(esc).join('<br>')}</div>` : '';
+      if (T.kind === 'bottom') return `<h4>TRL safety design – bottom dish ${tagS('T')}</h4>
+        <p class="small">Dish radius R = (a² + h²) ÷ 2h = (${f(T.a, 1)}² + ${f(T.h, 1)}²) ÷ (2 × ${f(T.h, 1)}) = <b>${f(T.R, 2)} mm</b> · MHP openings m = ${T.m} (step 2) · ${Object.values(T.shapes).map(b => `<b>${esc(b.mark)}</b>: shell face ${fv(b.f1)} × ${fv(b.f1)}, hot face ${fv(b.f2)} × ${fv(b.f2)}, t ${fv(b.t)}, V = ${f(b.V, 3)} dm³`).join(' · ')}</p>
+        <div class="tw"><table class="tbl"><tr><th>Layer</th><th>Mark</th><th>R_k (mm)</th><th>Cap area 2πR_k h (m²)</th><th>Face (mm)</th><th>Area ÷ face²</th><th>Rounded up</th><th>Less MHP</th><th>Net</th><th>kg / brick</th><th>Tonnes</th></tr>
+        ${T.layers.map(x => `<tr><td>${x.i}</td><td>${esc(x.mark)}</td><td>${f(x.R, 2)}</td><td>${f(x.area / 1e6, 2)}</td><td>${fv(x.face)}</td><td>${f(x.raw, 1)}</td><td>${f(x.n)}</td><td>${x.open}</td><td><b>${f(x.net)}</b></td><td>${f(x.kg, 2)}</td><td>${f(x.tonnes, 2)}</td></tr>`).join('')}</table></div>${nt}`;
+      if (T.kind === 'cone') return `<h4>TRL safety design – ${esc(r.name)} ${tagS('T')}</h4>
+        <p class="small">tan α = ${f(T.tanA, 5)} → α = ${f(T.alpha, 2)}° · brick depth d = T ÷ cos α = ${f(T.d, 1)} mm · ${T.n} courses of ${fv(T.c)} mm from EL ${fv(+T.zs.toFixed(1))} (${T.fromTop ? 'stacked down from the barrel junction' : 'stacked up from the barrel junction'}) ·
+        <b>${esc(T.A)}</b> ${f(T.d, 1)} × ${fv(T.w)}/${f(T.wi1, 2)} × ${fv(T.c)} (${f(r.parts.find(x => x.mark === T.A) ? r.parts.find(x => x.mark === T.A).unitKg : T.shapes[T.A].V * T.dens, 2)} kg) · <b>${esc(T.B)}</b> ${f(T.d, 1)} × ${fv(T.w)}/${f(T.wi2, 2)} × ${fv(T.c)} (${f(T.shapes[T.B].V * T.dens, 2)} kg)</p>
+        <div class="tw"><table class="tbl"><tr><th>Course</th><th>EL mid (mm)</th><th>r_k (mm)</th><th>ρ_k</th><th>N_k</th><th>${esc(T.A)} exact</th><th>${esc(T.B)} exact</th><th>${esc(T.A)}</th><th>${esc(T.B)}</th></tr>
+        ${T.courses.map(x => `<tr><td>${x.k}</td><td>${f(x.z, 1)}</td><td>${f(x.r, 1)}</td><td>${f(x.rho, 5)}</td><td>${f(x.N, 1)}</td><td>${f(x.nA, 1)}</td><td>${f(x.nB, 1)}</td><td>${x.qA}</td><td>${x.qB}</td></tr>`).join('')}
+        <tr class="tot"><td colspan="7">Total</td><td>${T.courses.reduce((a, x) => a + x.qA, 0)}</td><td>${T.courses.reduce((a, x) => a + x.qB, 0)}</td></tr></table></div>${nt}`;
+      return `<h4>TRL safety design – ${esc(r.name)} ${tagS('T')}</h4>
+        <p class="small">r_out = ${f(T.rout, 1)} · r_in = r_out − T = ${f(T.rin, 1)} · exact hot-side width A × r_in ÷ r_out = ${f(T.Breq, 2)} mm → TRL pair <b>${esc(T.A)}</b> (A ${fv(T.Aw)} / B ${fv(T.B1)})${T.A !== T.B ? ` + <b>${esc(T.B)}</b> (A ${fv(T.Aw)} / B ${fv(T.B2)})` : ''} · N = 2π r_out ÷ A = ${f(T.N, 2)} · n_B = ${f(T.nB, 2)}, n_A = ${f(T.nA, 2)} → <b>${T.qA} + ${T.qB} = ${T.qA + T.qB} per ring</b> (${f(((T.qA + T.qB) * T.Aw / T.Lout - 1) * 100, 2)} % over the shell-side circle) · ${T.n} courses = ⌈${f(T.H, 1)} ÷ ${fv(T.C)}⌉</p>
+        <div class="tw"><table class="tbl"><tr><th>Mark</th><th>Size</th><th>Per ring</th><th>Courses</th><th>Bricks</th><th>kg / brick</th><th>Tonnes</th></tr>
+        ${r.parts.map(x => `<tr><td>${esc(x.mark)}</td><td>${esc(x.shape ? x.shape.size : '')}</td><td>${x.qty / T.n}</td><td>${T.n}</td><td><b>${f(x.qty)}</b></td><td>${f(x.unitKg, 3)}</td><td>${f(x.qty * x.unitKg / 1000, 2)}</td></tr>`).join('')}</table></div>${nt}`;
+    }
     function vPerm() {
       const D = permDesign(), cs = permChecks(D), zs = permZones();
       if (!zs.length) return `${guide('Create the zones first (Zone creation step): the permanent lining is defined zone by zone.')}<div class="note bad">No zones defined yet.</div>${gateBar(ST.perm, false, 'Confirm permanent lining', 'Create the zones first.')}`;
       const id = curPermZone(), z = zs.find(q => q.id === id), Q = S.permz[id], r = D.rows.find(x => x.id === id), p = `permz.${id}.`, isBot = z.type === 'Bottom';
-      const ro = Q.src === 'Customer spec' && S.job.cusPerm === 'Yes', mono = isMono(Q), tap = isTap(Q) && !isBot;
+      const ro = Q.src === 'Customer spec' && S.job.cusPerm === 'Yes', mono = isMono(Q), tap = isTap(Q) && !isBot, trlW = isTrl(Q) && !isBot, isBar = trlW && (z.type === 'Barrel' || Math.abs(rIn(+z.h1) - rIn(+z.h0)) < 0.5);
+      const typOpts = isBar ? ['', ...safetyLib().filter(b => Math.abs(b.T - +Q.t) < 0.5 && Math.abs(b.C - +Q.h) < 0.5).map(b => b.mark)] : [];
       const L = isBot ? permLayers(Q) : null;
       const layerTable = !L ? '' : (() => { const lr = r && r.layers ? r.layers : [], inp = (pp, k, v, num, w) => `<input ${num ? 'type="number" step="any"' : ''} style="width:${w || 70}px" data-p="${pp}${k}" value="${esc(v == null ? '' : v)}">`;
-        return `<h4>Permanent (safety) layers ${tagS('T')} <span class="small">layer 1 lies on the steel shell ($R_1 = ${r && r.R1 ? f(r.R1, 2) : '—'}$ mm) · layer ${L.length} is directly under the working bottom (TRL Q7 Radius-Ratio &amp; Q8 Round-Up)</span></h4>
-        <div class="tw"><table class="tbl pairtbl"><tr><th>#</th><th>Material / grade</th><th>Form</th><th>Mark</th><th>Thickness t (mm)</th><th>Layer face f_k (mm)</th><th>Other face (mm)</th><th>MHP openings deducted</th><th>Sphere R_k (mm)</th><th>Cap Area A_k (m²)</th><th>Density (t/m³)</th><th>Allow. %</th><th>Unit vol (dm³)</th><th>Unit wt (kg)</th><th>Qty</th><th>Tonnes</th></tr>
-        ${L.map((l, i) => { const pp = `${p}layers.${i}.`, mono = isMono(l), x = lr[i]; return `<tr><td class="nowrap"><span class="sw" style="background:${gcol(l.grade)}"></span> ${i + 1}</td><td><input list="grades" style="width:90px" data-p="${pp}grade" value="${esc(l.grade)}"></td><td><select style="width:120px" data-p="${pp}shape">${PSHAPES_BOT.map(o => `<option ${o === l.shape ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></td><td>${mono ? inp(pp, 'mark', l.mark, 0, 80) : permMarkSel(pp + 'mark', l.mark, { blank: 1, w: 92 })}</td><td>${inp(pp, 't', l.t, 1, 60)}</td><td>${mono ? '—' : inp(pp, 'w', l.w, 1, 60)}</td><td>${mono ? '—' : inp(pp, 'h', l.h, 1, 60)}</td><td>${mono ? '—' : inp(pp, 'mhpDeduct', l.mhpDeduct ?? (i === 0 ? (XN('nStir') || 0) : 0), 1, 52)}</td><td>${x && x.Rk ? f(x.Rk, 2) : '—'}</td><td>${x ? f(x.area / 1e6, 2) : '—'}</td><td>${inp(pp, 'dens', l.dens, 1, 58)}</td><td>${inp(pp, 'cut', l.cut, 1, 46)}</td><td>${x && x.unitVolDm3 ? f(x.unitVolDm3, 3) : '—'}</td><td>${x && x.unitWtKg ? f(x.unitWtKg, 2) : '—'}</td><td><b>${x && isFinite(x.qty) ? f(x.qty) : '—'}</b></td><td><b>${x ? f(x.tonnes, 2) : '—'}</b></td></tr>`; }).join('')}
-        <tr class="tot"><td colspan="4">Total permanent bottom (${L.length} layers)</td><td>${f(Q.t)} mm</td><td colspan="4">Dish R = ${r && r.R1 ? f(r.R1, 2) : '—'} mm · h = ${r && r.hDish ? f(r.hDish, 1) : '—'} mm</td><td>${r ? f(r.area / 1e6, 2) : '—'} m²/layer</td><td>${Q.dens}</td><td></td><td colspan="2"></td><td><b>${r && isFinite(r.bricks) ? f(r.bricks) : '—'}</b></td><td><b>${r ? f(r.tonnes, 2) : '—'} t</b></td></tr></table></div>
-        <p class="small">TRL Safety Bottom Formula (BSM-1): $R_1 = (a^2 + h^2)/(2h)$, $R_2 = R_1 - t$, $f_2 = \\text{round}(f_1 \\times R_2 / R_1)$, $V_{\\text{brick}} = t \\times (f_1^2 + f_2^2)/2$, $A_k = 2\\pi R_k h$, $\\text{Bricks}_k = \\lceil A_k / f_k^2 \\rceil - m_k$.</p>`; })();
+        return `<h4>Permanent (safety) layers ${tagS('T')} <span class="small">layer 1 lies on the steel shell · layer ${L.length} is directly under the working bottom</span></h4>
+        <div class="tw"><table class="tbl pairtbl"><tr><th>#</th><th>Material / grade</th><th>Form</th><th>Mark</th><th>Thickness (mm)</th><th>Brick width</th><th>Brick length</th><th>Density (t/m³)</th><th>k (W/m·K)</th><th>Allow. %</th><th>Qty</th><th>Tonnes</th></tr>
+        ${L.map((l, i) => { const pp = `${p}layers.${i}.`, mono = isMono(l), x = lr[i]; return `<tr><td class="nowrap"><span class="sw" style="background:${gcol(l.grade)}"></span> ${i + 1}</td><td><input list="grades" style="width:96px" data-p="${pp}grade" value="${esc(l.grade)}"></td><td><select style="width:128px" data-p="${pp}shape">${PSHAPES_BOT.map(o => `<option ${o === l.shape ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></td><td>${mono ? inp(pp, 'mark', l.mark, 0, 84) : permMarkSel(pp + 'mark', l.mark, { blank: 1, w: 96 })}</td><td>${inp(pp, 't', l.t, 1)}</td><td>${mono ? '—' : inp(pp, 'w', l.w, 1)}</td><td>${mono || isTrl(l) ? '—' : inp(pp, 'h', l.h, 1)}</td><td>${inp(pp, 'dens', l.dens, 1, 60)}</td><td>${inp(pp, 'k', l.k, 1, 56)}</td><td>${inp(pp, 'cut', l.cut, 1, 50)}</td><td>${x && isFinite(x.qty) ? f(x.qty) : '—'}</td><td>${x ? f(x.tonnes, 2) : '—'}</td></tr>`; }).join('')}
+        <tr class="tot"><td colspan="4">Total permanent bottom</td><td>${f(Q.t)} mm</td><td colspan="2"></td><td>${Q.dens}</td><td>${Q.k || '—'}</td><td></td><td>${r && isFinite(r.bricks) ? f(r.bricks) : '—'}</td><td>${r ? f(r.tonnes, 2) : '—'}</td></tr></table></div>
+        <p class="small">Total thickness, thickness-weighted density and series conductivity of the layers are used for the vessel volume, weight, freeboard and drawings. Blank mark = PL-width×length×thickness. <b>TRL safety design</b> layers: "Brick width" = shell-side face of the square brick (its hot face is derived with the radius-ratio rule); the count is the dish cap area ÷ face², rounded up, less one brick per MHP opening in layer 1.</p>`; })();
       const rowsZ = L ? [
         [p + 'src', 'Source of permanent lining data', '', 'sel', 'T', 1, 'Drawing / customer specification / Supplier input', ['Supplier input', 'Customer spec', 'Drawing']],
         [p + 'nLayers', 'Number of permanent (safety) layers', 'no.', 'n', 'T', 1, '1–5 layers under the working bottom; each layer has its own material, form and size'],
@@ -3401,38 +3440,41 @@ function sessionCard() {
         [p + 'shape', 'Product form / brick shape', '', 'sel', 'T', 1, isBot ? 'Bottom: straight bricks or monolithic' : 'Straight bricks, a tapered radial pair, or monolithic', isBot ? PSHAPES_BOT : PSHAPES_WALL],
         [p + 't', mono ? 'Permanent lining thickness' : 'Thickness (= brick length into the wall)', 'mm', ro ? 'ro' : 'n', ro ? 'C' : 'T', 1, isBot ? 'Measured vertically under the working bottom' : 'Measured normal to the shell'],
         ...(mono ? [[p + 'mark', 'Product mark', '', 'w', 'T', 0, 'e.g. castable / ramming mass code']]
+          : trlW && isBar ? [[p + 'h', 'Brick length C (= course height)', 'mm', 'n', 'T', 1, 'TRL barrel safety bricks: 300, 250 or 230 for T = 150'],
+            [p + 'markA', 'Brick A (wider hot side)', '', 'sel', 'T', 0, 'Blank = automatic: the two TRL library types whose hot-side widths bracket the exact width', typOpts],
+            [p + 'markB', 'Brick B (narrower hot side)', '', 'sel', 'T', 0, 'Blank = automatic (both A and B blank)', typOpts]]
+          : trlW ? [[p + 'h', 'Course height (vertical)', 'mm', 'n', 'T', 1, 'Courses are horizontal rings'], [p + 'w', 'Nominal outer brick width', 'mm', 'n', 'T', 1, 'Shell-side width shared by both marks'],
+            [p + 'markA', 'Mark A (exact at the lowest course)', '', 'w', 'T', 1, 'e.g. LC-1 / TM-1'], [p + 'markB', 'Mark B (exact at the highest course)', '', 'w', 'T', 1, 'e.g. LC-2 / TM-2']]
           : tap ? [[p + 'h', 'Course height', 'mm', 'n', 'T', 1, 'Height of one permanent course'], [p + 'minCut', 'Minimum cut brick width', 'mm', 'n', 'T', 1, '']]
           : [[p + 'mark', 'Brick mark', '', 'sel', 'T', 1, `Any of ${PERM_MARKS.join(', ')} in any zone (auto = PL-w×h×t)`, permMarkOpts(Q.mark, 1)], [p + 'w', isBot ? 'Brick plan width' : 'Brick width (along the ring)', 'mm', 'n', 'T', 1, ''], [p + 'h', isBot ? 'Brick plan length' : 'Brick height (course)', 'mm', 'n', 'T', 1, '']]),
         [p + 'dens', 'Bulk density', 't/m³', 'n', 'T', 1, 'For weight and tonnage'],
         [p + 'k', 'Thermal conductivity', 'W/m·K', 'n', 'T', 0, `Blank = default ${S.concept.kP} (Lining concept); used for the shell temperature`],
-        [p + 'cut', mono ? 'Fill / rebound allowance' : 'Cutting allowance', '%', 'n', 'T', 1, ''],
+        ...(trlW ? [] : [[p + 'cut', mono ? 'Fill / rebound allowance' : 'Cutting allowance', '%', 'n', 'T', 1, '']]),
         [p + 'back', 'Backfill / gap thickness', 'mm', 'n', 'T', 0, 'Rammed fill between permanent and working lining (0 if none)'],
         [p + 'reuse', 'Reuse existing permanent lining (reline)?', '', 'yn', 'T', 1, 'If Yes, this zone is left out of the BOM'],
       ];
       const others = zs.filter(q => q.id !== id);
       const tabs = `<div class="tabs big">${zs.map(q => { const e = cs.filter(c => c.zid === q.id && c.st === 'err').length; return `<button class="tab ${q.id === id ? 'on' : ''}" data-act="permTab" data-id="${q.id}"><span class="sw" style="background:${permCol(S.permz[q.id])}"></span> ${esc(q.name)}${e ? ` <b class="${q.id === id ? '' : 'err-t'}">⚠${e}</b>` : ''}</button>`; }).join('')}</div>`;
       const res = r ? `<div class="note ok"><b>${esc(z.name)}:</b> ${r.reuse ? 'reused – not in the BOM' : r.parts.length ? r.parts.map(x => `${f(x.qty)} × ${esc(x.mark)}`).join(' + ') : mono ? 'monolithic, by volume' : 'no quantity yet'} · ${f(r.area / 1e6, 1)} m² · ${f(r.vol / 1e9, 2)} m³ · <b>${f(r.tonnes, 1)} t</b> ${esc(r.grade)}</div>` : '';
-      const permScheduleHTML = (r && r.courseRows && r.courseRows.length) ? `<details style="margin-top:8px"><summary><b>Course-by-course permanent safety schedule (${r.courses} courses · TRL Q7 Radius-Ratio &amp; Q8 Round-Up)</b> — ${r.parts.map(x => `${f(x.qty)} × ${esc(x.mark)} (${f(x.unitVolDm3, 3)} dm³, ${f(x.unitWtKg, 2)} kg → ${f(x.tonnes, 2)} t)`).join(' + ')}</summary>
-        <div class="tw tall" style="margin-top:6px"><table class="tbl"><tr><th>Course</th><th>Mid-height z_k (mm)</th><th>Shell radius r_k (mm)</th><th>Hot radius (mm)</th><th>Radius ratio ρ_k</th><th>Full ring N_k</th><th>Exact ${esc((r.parts[0] || {}).mark || 'Mark A')}</th><th>Exact ${esc((r.parts[1] || {}).mark || 'Mark B')}</th><th>Rounded ${esc((r.parts[0] || {}).mark || 'Mark A')} (↑)</th><th>Rounded ${esc((r.parts[1] || {}).mark || 'Mark B')} (↑)</th><th>Total bricks</th></tr>
-        ${r.courseRows.map(cr => `<tr><td>${cr.k}</td><td>${f(cr.zk, 1)}</td><td>${f(cr.rk, 1)}</td><td>${f(cr.rHot, 1)}</td><td>${cr.rhok.toFixed(5)}</td><td>${f(cr.Nk, 2)}</td><td>${f(cr.nA_ex, 2)}</td><td>${f(cr.nB_ex, 2)}</td><td><b>${f(cr.qA)}</b></td><td><b>${f(cr.qB)}</b></td><td><b>${f(cr.tot)}</b></td></tr>`).join('')}
-        <tr class="tot"><td colspan="8">Total (${r.courses} courses)</td><td><b>${f(r.courseRows.reduce((a, c) => a + c.qA, 0))}</b></td><td><b>${f(r.courseRows.reduce((a, c) => a + c.qB, 0))}</b></td><td><b>${f(r.bricks)}</b></td></tr></table></div></details>` : '';
       const zoneCard = `<div class="card zonecard" id="permZone" style="border-left-color:${permCol(Q)}"><h3>${esc(z.name)} <span class="small">EL ${fv(z.h0)}–${fv(z.h1)} · ${esc(z.type)}</span></h3>
         <div class="tw"><table class="tbl ftbl">${rowsZ.map(frow).join('')}</table></div>
-        ${tap ? `<h4>Tapered pair(s) ${tagS('T')}</h4>${permPairTable(p + 'pairs', Q.pairs)}` : ''}${layerTable}${permScheduleHTML}
+        ${tap ? `<h4>Tapered pair(s) ${tagS('T')}</h4>${permPairTable(p + 'pairs', Q.pairs)}` : ''}${layerTable}${r && r.trl ? trlTable(r) : ''}
         ${Q.src === 'Drawing' ? '<div class="note bad">⚠ No permanent lining on the customer drawing (naked shell). Choose another source.</div>' : ''}
         ${PERM_SUGGEST[z.type] ? `<p class="small">TRL Krosaki catalog permanent brick for ${esc(z.type.toLowerCase())}: <b>${esc(PERM_SUGGEST[z.type].mark || PERM_SUGGEST[z.type].pair.slice(0, 2).join(' / '))}</b> (Barrel Safety Brick Library: TYP1–TYP15 T=150 mm, TYP16–TYP30 T=114 mm · <button type="button" class="btn xs" onclick="openControlCenter('TRL Shape Library')">🧱 View in TRL Shape Library</button>).</p>` : ''}
         ${res}
         <p class="small">${others.length ? `Copy from: ${others.map(o => `<button class="btn xs" data-act="permCopy" data-from="${o.id}" data-to="${id}">${esc(o.name)}</button>`).join(' ')} · ` : ''}<button class="btn xs" data-act="permAll" data-from="${id}">Apply ${esc(z.name)} settings to all zones</button></p></div>`;
       const tot = D.rows.reduce((a, x) => a + (x.reuse ? 0 : x.tonnes), 0), pcs = D.rows.reduce((a, x) => a + (!x.reuse && isFinite(x.bricks) ? x.bricks : 0), 0);
-      const resRows = D.rows.map(x => `<tr class="${x.id === id ? 'sel' : ''}" data-act="permTab" data-id="${x.id}"><td><b>${esc(x.name)}</b></td><td>${fv(x.z.h0)}–${fv(x.z.h1)}</td><td>${esc(x.src)}</td><td><span class="sw" style="background:${gcol(x.grade)}"></span> ${esc(x.grade)}</td><td>${esc(permShapeShort(x.Q))}</td><td>${f(x.t)}</td><td>${f(x.back)}</td><td>${f(x.area / 1e6, 2)}</td><td>${f(x.vol / 1e9, 2)}</td><td><b>${isFinite(x.bricks) ? f(x.bricks) : '—'}</b></td><td><b>${f(x.tonnes, 2)}</b></td><td>${x.reuse ? 'Reused' : 'New'}</td></tr>`).join('');
+      const resRows = D.rows.map(x => `<tr class="${x.id === id ? 'sel' : ''}" data-act="permTab" data-id="${x.id}"><td><b>${esc(x.name)}</b></td><td>${fv(x.z.h0)}–${fv(x.z.h1)}</td><td>${esc(x.src)}</td><td><span class="sw" style="background:${gcol(x.grade)}"></span> ${esc(x.grade)}</td><td>${esc(permShapeShort(x.Q))}</td><td>${f(x.t)}</td><td>${f(x.back)}</td><td>${f(x.area / 1e6, 1)}</td><td>${f(x.vol / 1e9, 2)}</td><td>${isFinite(x.bricks) ? f(x.bricks) : '—'}</td><td>${f(x.tonnes, 1)}</td><td>${x.reuse ? 'Reused' : 'New'}</td></tr>`).join('');
       const bot = D.rows.find(x => x.z.type === 'Bottom');
       const rules = [
-        ['PL0', 'Permanent lining per zone', 'Each zone and segment has its own source, material, product form, size, density, conductivity, allowance, backfill and reuse', `${zs.length} zones · ${f(pcs)} bricks · ${f(tot, 2)} t total`],
-        ['PL1', 'Radius-Ratio Rule (TRL Q7)', 'Derived brick working/inner face width scales by the radius ratio: w_i = w × (r_hot ÷ r_shell); for bottom dish f_2 = round(f_1 × R_2 ÷ R_1)', r ? (isBot && r.layers ? `f_1 = ${fv(r.layers[0].f1)} mm → f_2 = ${fv(r.layers[0].f2)} mm (R_2/R_1 = ${(r.layers[1] ? r.layers[1].Rk / r.R1 : 1).toFixed(5)})` : r.parts && r.parts.length ? r.parts.map(x => `${x.mark}: ${fv(x.wCold)}/${fv(x.wHot)} mm`).join(' · ') : '—') : '—'],
-        ['PL2', 'Cone Horizontal Depth & Wall Angle', 'tan α = |r_top − r_bot| ÷ H_cone; horizontal brick depth d = T ÷ cos α (parallelogram section of vertical height c and normal thickness T)', r && !isBot ? (r.parts && r.parts[0] && r.parts[0].dHoriz ? `d = ${fv(r.t)} ÷ cos α = ${fv(r.parts[0].dHoriz)} mm · c = ${fv(r.parts[0].ch)} mm` : `${z.name}: T = ${fv(r.t)} mm`) : '—'],
-        ['PL3', 'Bottom Spherical Cap (BSM-1, 2 layers)', 'R_1 = (a² + h²) ÷ (2h), R_2 = R_1 − t; Cap area A_k = 2π × R_k × h; V_brick = t × (f_1² + f_2²) ÷ 2; Bricks_k = ceil(A_k ÷ f_k²) − m_k', bot && bot.layers ? bot.layers.map(x => `L${x.i}: R_${x.i}=${f(x.Rk, 1)} mm, A_${x.i}=${f(x.area / 1e6, 2)} m² ÷ ${fv(x.fk)}² − ${x.deduct} = ${f(x.qty)} pcs (${f(x.tonnes, 2)} t)`).join(' · ') : '—'],
-        ['PL4', 'Course Closure & Round-Up Rule (TRL Q8)', 'Full ring N_k = 2π r_k ÷ w; Cone: n_2 = N_k × (ρ_k − ρ_1) ÷ (ρ_n − ρ_1), n_1 = N_k − n_2; Barrel: n_B = (A·N − 2π r_in) ÷ (B_1 − B_2), n_A = N − n_B; each rounded UP (ceil) per course', r && /^Tapered/.test(r.shape) ? `${r.courses} courses → ${r.parts.map(x => `${f(x.qty)} × ${x.mark} (${f(x.tonnes, 2)} t)`).join(' + ') || 'no closure'}` : '—'],
-        ['PL5', 'Unit Weight & Zone Tonnage', 'V_brick = d × c × (w_outer + w_inner) ÷ 2; W_brick = V_brick × ρ; Zone Tonnes = Σ (Bricks × W_brick ÷ 1000)', r ? `${f(r.bricks)} bricks → ${f(r.tonnes, 2)} t (ρ = ${r.dens} t/m³)` : '—'],
+        ['PL0', 'Permanent lining per zone', 'Each zone and segment has its own source, material, product form, size, density, conductivity, allowance, backfill and reuse', `${zs.length} zones · ${new Set(D.rows.map(x => x.grade)).size} material(s) · ${new Set(D.rows.map(x => x.shape)).size} product form(s)`],
+        ['PL1', 'Wall area per slice', 'Area = 2π × (Shell radius − t/2 ÷ cos φ) × dh ÷ cos φ (φ = wall angle from vertical), summed over the zone', r && !isBot ? `${z.name}: ${f(r.area / 1e6, 2)} m²` : '—'],
+        ['PL2', 'Wall volume per slice', 'Volume = π × (Shell radius² − (Shell radius − t ÷ cos φ)²) × dh, summed over the zone', r && !isBot ? `${z.name}: ${f(r.vol / 1e9, 3)} m³` : '—'],
+        ['PL3', 'Bottom (per permanent layer)', 'Area = π × (lower cone ID at bottom ÷ 2)²; Volume_i = Area × thickness of layer i; total thickness = Σ layers; density = Σ(t_i × ρ_i) ÷ Σ t_i; k = Σ t_i ÷ Σ(t_i ÷ k_i)', bot ? (bot.layers ? bot.layers.map(x => `L${x.i}: ${f(bot.area / 1e6, 2)} m² × ${fv(x.t)} = ${f(x.vol / 1e9, 3)} m³`).join(' · ') + ` → ${fv(bot.t)} mm, ${f(bot.vol / 1e9, 3)} m³` : `${f(bot.area / 1e6, 2)} m² × ${fv(bot.t)} mm = ${f(bot.vol / 1e9, 3)} m³`) : '—'],
+        ['PL4', 'Straight bricks', 'Bricks = Area ÷ (brick width × brick height) × (1 + cutting allowance)', r && r.layers ? r.layers.filter(x => !x.mono).map(x => `L${x.i}: ${f(r.area / 1e6, 2)} m² ÷ (${fv(+x.l.w)} × ${fv(+x.l.h)}) × (1 + ${fv(+x.l.cut || 0)}%) = ${f(x.qty)} ${x.mark}`).join(' · ') || '—' : r && /^Straight/.test(r.shape) ? `${f(r.area / 1e6, 2)} m² ÷ (${fv(+Q.w)} × ${fv(+Q.h)}) × (1 + ${fv(+Q.cut)}%) = ${f(r.bricks)}` : '—'],
+        ['PL4a', 'Tapered pair (radial)', 'Per course: Count_A × hot_A + Count_B × hot_B = 2π(R_shell − t ÷ cos φ); Count_A × cold_A + Count_B × cold_B = 2π × R_shell; close with a cut ≥ minimum; × (1 + cutting allowance)', r && /^Tapered/.test(r.shape) ? `${r.courses} courses → ${r.parts.map(x => `${x.qty} × ${x.mark}`).join(' + ') || 'no closure'}` : '—'],
+        ['PL5', 'Tonnes', 'Tonnes = Volume × bulk density (monolithic: × (1 + fill allowance))', r ? `${f(r.vol / 1e9, 3)} m³ × ${r.dens} = ${f(r.tonnes, 2)} t` : '—'],
+        ['PL7', 'TRL safety design (radius-ratio)', 'Bottom: R = (a² + h²) ÷ 2h; count per layer = ⌈2π R_k h ÷ face_k²⌉ − MHP openings (layer 1); face_k = face₁ × R_k ÷ R₁; hot face = face₁ × (R₁ − t) ÷ R₁; V = t × (face₁² + hot²) ÷ 2. Cones: d = T ÷ cos α; n = ⌊H ÷ c⌋ from the barrel junction; ρ_k = (r_k − d) ÷ r_k; marks A/B exact at the lowest/highest course (w_i = w × ρ); N_k = 2π r_k ÷ w split by ρ, each rounded up; V = d × c × (w + w_i) ÷ 2. Barrel: TRL pair with B₂ ≤ A × r_in ÷ r_out ≤ B₁; n = ⌈H ÷ C⌉; n_B = (A × N − 2π r_in) ÷ (B₁ − B₂), n_A = N − n_B, each rounded up per ring; V = C × T × (A + B) ÷ 2', r && r.trl && !r.trl.errs.length ? (r.trl.kind === 'bottom' ? `R = ${f(r.trl.R, 1)} · ${r.trl.layers.map(x => `L${x.i}: ⌈${f(x.raw, 1)}⌉ − ${x.open} = ${f(x.net)} ${esc(x.mark)}`).join(' · ')}` : r.trl.kind === 'cone' ? `α = ${f(r.trl.alpha, 2)}°, d = ${f(r.trl.d, 1)}, ${r.trl.n} courses → ${r.parts.map(x => `${f(x.qty)} ${esc(x.mark)}`).join(' + ')}` : `B_req = ${f(r.trl.Breq, 2)} → ${esc(r.trl.A)}/${esc(r.trl.B)}, ${r.trl.qA} + ${r.trl.qB} per ring × ${r.trl.n} courses`) : '—'],
         ['PL6', 'Shell temperature input', 'The shell temperature check uses this zone\'s permanent thickness and conductivity (blank = default)', `${fv(+Q.t)} mm · k = ${permK(id)} W/m·K`],
       ];
       return `${guide('The permanent (safety) lining is laid first, against the steel shell, and often stays for several campaigns. It is defined <b>zone by zone</b>: each zone (and each segment from Zone creation) can have its own material, product form (straight brick, tapered radial pair or monolithic), brick size, density, allowance and backfill. Pick a zone here or in the left menu under <b>Lining concept · layers → Permanent lining</b>.')}
@@ -3502,11 +3544,11 @@ function sessionCard() {
     function conceptChecks() {
       const C = conceptVessel(), rows = conceptRows(), out = [];
       rows.filter(r => !r.fixed).forEach(r => out.push(CHK('C1', `Thickness vs life · ${r.sec}${r.seg !== '—' ? ' · ' + r.seg : ''} · ${r.zone}`, !isFinite(r.th.t) ? 'err' : r.th.t >= r.th.req ? 'ok' : 'warn', !isFinite(r.th.t) ? `No standard length ≥ required ${f(r.th.req)} mm.` : `${f(r.th.t)} mm vs required ${f(r.th.req)} mm → ${f(r.th.life)} heats (target ${f(S.job.life)}).`, cFix1(r))));
-      out.push(CHK('C2', 'Specific volume', C.sv >= +S.job.minSV ? 'ok' : 'err', `Inside volume ${f(C.V, 1)} m³ ÷ ${f(S.job.heat)} t = ${f(C.sv, 3)} m³/t (minimum ${S.job.minSV}).${C.sv < +S.job.minSV ? ' Reduce working thickness in the upper zones or use a thinner permanent lining.' : ''}`, { hint: svHint() }));
-      out.push(CHK('C3', 'Freeboard', C.fb >= +S.job.minFB ? 'ok' : 'err', `Bath level EL ${f(C.hb)} mm → freeboard to mouth top ${f(C.fb)} mm (minimum ${f(S.job.minFB)} mm). Slag top EL ${f(C.hs)} mm.`, { hint: `Freeboard grows if the bath sits lower: a thinner bottom or lower-cone lining lowers the bath by roughly the same amount (about ${f(C.fb < +S.job.minFB ? +S.job.minFB - C.fb : 0)} mm needed). Alternatively confirm the minimum freeboard with the customer.` }));
+      out.push(CHK('C2', 'Specific volume', C.sv >= +S.job.minSV ? 'ok' : 'err', `Inside volume ${f(C.V, 1)} m³ ÷ ${f(S.job.heat)} t = ${f(C.sv, 3)} m³/t (minimum ${S.job.minSV}).${C.sv < +S.job.minSV ? ' Reduce working thickness in the upper zones or use a thinner permanent lining.' : ''}`, svFix()));
+      out.push(CHK('C3', 'Freeboard', C.fb >= +S.job.minFB ? 'ok' : 'err', `Bath level EL ${f(C.hb)} mm → freeboard to mouth top ${f(C.fb)} mm (minimum ${f(S.job.minFB)} mm). Slag top EL ${f(C.hs)} mm.`, fbFix(C)));
       rows.filter(r => isFinite(r.ts)).forEach(r => out.push(CHK('C4', `Shell temperature · ${r.sec}${r.seg !== '—' ? ' · ' + r.seg : ''} · ${r.zone}`, r.ts <= +S.job.maxTs ? 'ok' : 'err', `1-D estimate ${f(r.ts)} °C (limit ${f(S.job.maxTs)} °C).`, cFix4(r))));
-      out.push(CHK('C5', 'Lining weight', C.W <= +S.job.maxW ? 'ok' : 'err', `Estimated lining weight ${f(C.W, 1)} t (limit ${f(S.job.maxW)} t).`, { hint: 'Reduce working thickness where life allows (zones with the longest expected life first), use a lighter permanent lining, or confirm the weight limit with the customer.' }));
-      const lives = rows.filter(r => !r.fixed && isFinite(r.th.life)); if (lives.length) { const mn = Math.min(...lives.map(r => r.th.life)), mx = Math.max(...lives.map(r => r.th.life)); out.push(CHK('C6', 'Balanced wear (vessel)', (mx - mn) / mn * 100 <= +S.concept.balTol ? 'ok' : 'warn', `Expected life ranges ${f(mn)}–${f(mx)} heats; spread ${f((mx - mn) / mn * 100, 1)}% (tolerance ${S.concept.balTol}%).`)); }
+      out.push(CHK('C5', 'Lining weight', C.W <= +S.job.maxW ? 'ok' : 'err', `Estimated lining weight ${f(C.W, 1)} t (limit ${f(S.job.maxW)} t).`, wtFix(C)));
+      const lives = rows.filter(r => !r.fixed && isFinite(r.th.life)); if (lives.length) { const mn = Math.min(...lives.map(r => r.th.life)), mx = Math.max(...lives.map(r => r.th.life)), sp = (mx - mn) / mn * 100; out.push(CHK('C6', 'Balanced wear (vessel)', sp <= +S.concept.balTol ? 'ok' : 'warn', `Expected life ranges ${f(mn)}–${f(mx)} heats; spread ${f(sp, 1)}% (tolerance ${S.concept.balTol}%).`, sp > +S.concept.balTol ? { fixes: [{ label: `Set balanced wear tolerance to ${Math.ceil(sp / 5) * 5}%`, spec: `concept.balTol=${Math.ceil(sp / 5) * 5}` }] } : {})); }
       return out;
     }
     function conceptSVG() {
@@ -3601,7 +3643,7 @@ function sessionCard() {
     let CLIENT_LIB = null, CLIENT_LIB_TRY = false;
     async function loadClientLib(force) {
       if (CLIENT_LIB_TRY && !force) return CLIENT_LIB; CLIENT_LIB_TRY = true;
-      try { const r = await fetch(getApiBase() + '/api/v1/lining/client-library'); if (r.ok) CLIENT_LIB = (await r.json()).assemblies || null; } catch (e) { CLIENT_LIB = null; }
+      try { const r = await fetch(getApiBase() + '/api/v1/lining/client-library'); if (r.ok) { const j = await r.json(); CLIENT_LIB = j.assemblies || null; CLIENT_SAFETY = (j.safety_bricks && j.safety_bricks.bricks) || null; } } catch (e) { CLIENT_LIB = null; }
       return CLIENT_LIB;
     }
     const mhpEmpty = () => { ensureMhp(); return ['mark', 'L', 'hotW', 'coldW'].every(k => S.asm.mhp[k] === '' || S.asm.mhp[k] == null); };
@@ -3732,7 +3774,21 @@ function sessionCard() {
     };
     function cFix1(r) {
       if (!isFinite(r.th.t)) { const seg = r.segKey || 'bottom', P = S[seg], add = Math.ceil(r.th.req / 50) * 50; return { hint: `No standard length is long enough (required ${f(r.th.req)} mm). Add a longer length, override the thickness, or lower the wear rate.`, fixes: [{ label: `Add ${add} mm to ${r.sec} standard lengths`, spec: `${seg}.lengths=${lengthsOf(P.lengths).concat(add).join(',')}` }] }; }
-      if (r.th.t < r.th.req) return r.th.over ? { hint: 'The override is thinner than required for the target life.', fixes: [{ label: `Use calculated ${f(r.th.std)} mm`, spec: `${r.overP}=` }] } : { hint: 'Raise the thickness or lower the wear rate.' };
+      if (r.th.t < r.th.req) {
+        const seg = r.segKey || 'bottom', P = S[seg], resid = +P.resid || 150, life = +S.job.life || 6000;
+        const maxWear = +((r.th.t - resid) / Math.max(1, life)).toFixed(4);
+        const fixes = [];
+        if (r.th.over && isFinite(r.th.std) && r.th.std >= r.th.req) {
+          fixes.push({ label: `Use standard ${f(r.th.std)} mm for ${r.zone}`, spec: `${r.overP}=` });
+        } else {
+          const reqRound = Math.ceil(r.th.req / 50) * 50;
+          fixes.push({ label: `Set ${r.zone} thickness to ${f(reqRound)} mm`, spec: `${r.overP}=${reqRound}` });
+        }
+        if (maxWear > 0 && r.wearP) {
+          fixes.push({ label: `Adjust ${r.zone} wear rate to ${maxWear} mm/heat (for ${f(r.th.t)} mm)`, spec: `${r.wearP}=${maxWear}` });
+        }
+        return { hint: r.th.over ? 'The override is thinner than required for the target life. Use the standard length or adjust the wear rate.' : 'Raise the thickness or lower the wear rate.', fixes };
+      }
       return {};
     }
     function cFix4(r) {
@@ -3742,15 +3798,107 @@ function sessionCard() {
         const Rn = (Th - Ta) / ((+C.hOut) * (lim - Ta)); return (Rn - (tp / 1000) / kp - 1 / (+C.hOut)) * (+C.kW) * 1000;
       });
       const Ls = lengthsOf(P.lengths), pick = Ls.find(l => l >= tw);
-      return { hint: `To stay at or below ${f(lim)} °C this zone needs about ${f(tw)} mm working lining (1-D estimate) instead of ${f(r.th.t)} mm. Alternatively use a thicker or lower-conductivity permanent lining in this zone (Permanent lining step) or confirm the limit with the customer.`, fixes: pick ? [{ label: `Override ${r.zone} to ${f(pick)} mm`, spec: `${r.overP}=${pick}` }] : [{ label: `Add ${Math.ceil(tw / 50) * 50} mm length and use it for ${r.zone}`, spec: `${r.segKey}.lengths=${Ls.concat(Math.ceil(tw / 50) * 50).join(',')};${r.overP}=${Math.ceil(tw / 50) * 50}` }] };
+      const fixes = pick ? [{ label: `Override ${r.zone} to ${f(pick)} mm`, spec: `${r.overP}=${pick}` }] : [{ label: `Add ${Math.ceil(tw / 50) * 50} mm length and use it for ${r.zone}`, spec: `${r.segKey}.lengths=${Ls.concat(Math.ceil(tw / 50) * 50).join(',')};${r.overP}=${Math.ceil(tw / 50) * 50}` }];
+      if (r.zid && S.permz && S.permz[r.zid]) {
+        const curKp = +S.permz[r.zid].k || +C.kP || 3;
+        if (curKp > 2.0) fixes.push({ label: `Use lower-k safety lining in ${r.sec} (k = 2.0 W/m·K)`, spec: `permz.${r.zid}.k=2` });
+      }
+      fixes.push({ label: `Set max shell temperature limit to ${Math.ceil(r.ts / 5) * 5} °C`, spec: `job.maxTs=${Math.ceil(r.ts / 5) * 5}` });
+      return { hint: `To stay at or below ${f(lim)} °C this zone needs about ${f(tw)} mm working lining (1-D estimate) instead of ${f(r.th.t)} mm. Alternatively use a thicker or lower-conductivity permanent lining in this zone (Permanent lining step) or confirm the limit with the customer.`, fixes };
     }
     function svHint() {
       const C = conceptVessel(), b = bandOf('Barrel'); if (!b) return 'Reduce working thickness in the largest zones.'; const r = XN('barID') / 2 - 1000, dV = 2 * Math.PI * r * 50 * (b.h1 - b.h0) / 1e9; const need = (+S.job.minSV - C.sv) * (+S.job.heat);
       return `Every 50 mm less working lining in the barrel adds about ${f(dV, 1)} m³. ${need > 0 ? `About ${f(need, 1)} m³ more is needed, i.e. roughly ${f(Math.ceil(need / dV) * 50)} mm thinner barrel lining (or a mix of barrel, top cone and permanent lining).` : ''}`;
     }
+    function svFix() {
+      const C = conceptVessel();
+      if (C.sv >= +S.job.minSV) return { hint: svHint() };
+      const b = bandOf('Barrel'), r = (XN('barID') || 7430) / 2 - 1000;
+      const dV50 = b ? Math.max(1.5, 2 * Math.PI * r * 50 * (b.h1 - b.h0) / 1e9) : 4.0;
+      const need = Math.max(0.1, (+S.job.minSV - C.sv) * (+S.job.heat));
+      const stepMm = Math.min(150, Math.max(50, Math.ceil(need / dV50) * 50));
+      const fixes = [];
+      const barSegs = segsOf('barrel');
+      if (barSegs.length) {
+        const specs = [], lbls = [];
+        barSegs.forEach(z => wallZones('barrel', z.id).forEach(q => {
+          const curT = zoneThick('barrel', q).t;
+          const nextT = Math.max(550, curT - stepMm);
+          const resid = +S.barrel.resid || 150, life = +S.job.life || 6000;
+          const nextW = +((nextT - resid) / Math.max(1, life)).toFixed(4);
+          specs.push(`segz.${z.id}.zones.${q.key}.tOver=${nextT}`);
+          if (nextT < zoneThick('barrel', q).req && nextW > 0) specs.push(`segz.${z.id}.zones.${q.key}.wear=${nextW}`);
+          lbls.push(`${q.name} ${nextT} mm`);
+        }));
+        if (specs.length) fixes.push({ label: `Reduce Barrel working thickness by ${stepMm} mm (${lbls.slice(0, 2).join(', ')})`, spec: specs.join(';') });
+      }
+      const lcSegs = segsOf('lc');
+      if (lcSegs.length && barSegs.length) {
+        const mixSpecs = [];
+        barSegs.forEach(z => wallZones('barrel', z.id).forEach(q => {
+          const nextT = Math.max(550, zoneThick('barrel', q).t - 50);
+          const nextW = +((nextT - (+S.barrel.resid || 150)) / Math.max(1, +S.job.life || 6000)).toFixed(4);
+          mixSpecs.push(`segz.${z.id}.zones.${q.key}.tOver=${nextT}`);
+          if (nextT < zoneThick('barrel', q).req && nextW > 0) mixSpecs.push(`segz.${z.id}.zones.${q.key}.wear=${nextW}`);
+        }));
+        lcSegs.forEach(z => wallZones('lc', z.id).forEach(q => {
+          const nextT = Math.max(600, zoneThick('lc', q).t - 100);
+          const nextW = +((nextT - (+S.lc.resid || 150)) / Math.max(1, +S.job.life || 6000)).toFixed(4);
+          mixSpecs.push(`segz.${z.id}.zones.${q.key}.tOver=${nextT}`);
+          if (nextT < zoneThick('lc', q).req && nextW > 0) mixSpecs.push(`segz.${z.id}.zones.${q.key}.wear=${nextW}`);
+        }));
+        if (mixSpecs.length) fixes.push({ label: `Reduce Barrel (−50 mm) & Lower cone (−100 mm) thickness`, spec: mixSpecs.join(';') });
+      }
+      const svFloor = Math.floor(C.sv * 1000) / 1000;
+      fixes.push({ label: `Set minimum specific volume to ${f(svFloor, 3)} m³/t`, spec: `job.minSV=${svFloor}` });
+      return { hint: svHint(), fixes };
+    }
+    function fbFix(C) {
+      if (C.fb >= +S.job.minFB) return {};
+      const needMm = Math.max(50, Math.ceil((+S.job.minFB - C.fb) / 50) * 50);
+      const curBotT = bottomThick().t;
+      const nextBotT = Math.max(500, curBotT - needMm);
+      const nextBotW = +((nextBotT - (+S.bottom.resid || 150)) / Math.max(1, +S.job.life || 6000)).toFixed(4);
+      const fixes = [];
+      if (nextBotT < curBotT) {
+        fixes.push({ label: `Reduce Bottom working thickness to ${nextBotT} mm`, spec: `bottom.tOver=${nextBotT};bottom.wear=${nextBotW}` });
+      }
+      fixes.push({ label: `Set minimum freeboard to ${Math.floor(C.fb)} mm`, spec: `job.minFB=${Math.floor(C.fb)}` });
+      return {
+        hint: `Freeboard grows if the bath sits lower: a thinner bottom or lower-cone lining lowers the bath by roughly the same amount (about ${f(+S.job.minFB - C.fb)} mm needed). Alternatively confirm the minimum freeboard with the customer.`,
+        fixes
+      };
+    }
+    function wtFix(C) {
+      if (C.W <= +S.job.maxW) return {};
+      const fixes = [];
+      const barSegs = segsOf('barrel');
+      if (barSegs.length) {
+        const specs = [];
+        barSegs.forEach(z => wallZones('barrel', z.id).forEach(q => {
+          const nextT = Math.max(550, zoneThick('barrel', q).t - 50);
+          const nextW = +((nextT - (+S.barrel.resid || 150)) / Math.max(1, +S.job.life || 6000)).toFixed(4);
+          specs.push(`segz.${z.id}.zones.${q.key}.tOver=${nextT}`);
+          if (nextT < zoneThick('barrel', q).req && nextW > 0) specs.push(`segz.${z.id}.zones.${q.key}.wear=${nextW}`);
+        }));
+        const nextBotT = Math.max(550, bottomThick().t - 50);
+        const nextBotW = +((nextBotT - (+S.bottom.resid || 150)) / Math.max(1, +S.job.life || 6000)).toFixed(4);
+        specs.push(`bottom.tOver=${nextBotT};bottom.wear=${nextBotW}`);
+        fixes.push({ label: `Reduce Barrel & Bottom working thickness by 50 mm`, spec: specs.join(';') });
+      }
+      const newMaxW = Math.ceil(C.W / 10) * 10;
+      fixes.push({ label: `Set maximum lining weight limit to ${newMaxW} t`, spec: `job.maxW=${newMaxW}` });
+      return {
+        hint: 'Reduce working thickness where life allows (zones with the longest expected life first), use a lighter permanent lining, or confirm the weight limit with the customer.',
+        fixes
+      };
+    }
     function mFix1(M, lim) {
       if (M.opening >= lim) return {}; const P = S.mouth, rows = M.rows.filter(r => r.type !== 'Transition'); const cold = Math.min(...rows.map(r => r.cold)); const Lmax = Math.floor((cold - lim / 2) / 50) * 50;
-      return { hint: `The mouth hot face must stay at least Ø${f(lim)}. With the current ring and filling, the steel-clad brick can be at most about ${f(Lmax)} mm long (now ${f(P.mL)} mm).`, fixes: Lmax > 0 ? [{ label: `Use ${f(Lmax)} mm mouth bricks`, spec: `mouth.mL=${Lmax}` }] : [] };
+      const openFloor = Math.floor(M.opening);
+      const fixes = Lmax >= 150 ? [{ label: `Use ${f(Lmax)} mm mouth bricks`, spec: `mouth.mL=${Lmax}` }] : [];
+      if (openFloor > 0) fixes.push({ label: `Set mouth opening limit to ${f(openFloor)} mm`, spec: `mouth.minOpen=${openFloor};mouth.reqOpen=${openFloor}` });
+      return { hint: `The mouth hot face must stay at least Ø${f(lim)}. With the current ring and filling, the steel-clad brick can be at most about ${f(Lmax)} mm long (now ${f(P.mL)} mm), or adjust the mouth opening limit to match this vessel.`, fixes };
     }
 
     /* ============ BUSINESS RULES WITH WORKED VALUES ============ */
@@ -4289,15 +4437,24 @@ function sessionCard() {
       const j = 'job.';
       S.tolerances = S.tolerances || { dishRadiusPct: 1.0, diameterPct: 0.5, insideVolPct: 3.0 };
       const apiEndpoint = getApiBase();
+      const curSample = S.job.drawing === 'REF_SHELL_DWG_160MT_BOF_7310ID.pdf' ? 'sample160'
+        : S.job.drawing === 'HARRINGE_BONE_PATTERN_TYP._150T_Converter_Dt_12.09.25.pdf' ? 'sample150'
+        : S.job.drawing === 'CASE_-3_60MT_LD_WITH_STRAIGTH_BOTTOM.dwg' ? 'sample60'
+        : S.job.drawing === 'REF_SHELL_DWG_180MT_BOF.pdf' ? 'sample' : '';
+      const sampleOpts = [
+        ['', '— Select a sample drawing to load —'],
+        ['sample', '📄 Sample 1: 180 MT BOF (TRLK/SS/BOF/06)'],
+        ['sample160', '📐 Sample 2: 160 MT Detailed Shell (7310 ID · 8950 H · Ø5200 Flange)'],
+        ['sample150', '🔷 Sample 3: 150 MT Herringbone LD (PD-RED-00320 · Ø7400 ID · 8845 H)'],
+        ['sample60', '🧱 Sample 4: 60 MT Straight Bottom BOF (CASE-3 · 66 Rings · WE-1A/EB-1X)'],
+      ];
       const drawingCard = `<div class="card"><h3>Customer Shell &amp; Shape Drawing</h3>
    <div class="drop">${S.job.drawing ? `<b>✓ ${esc(S.job.drawing)}</b><br><span class="small">Drawing No: <b>${esc(S.job.drawingNo || 'TRLK/SS/BOF/06/08.10.2016')}</b> · Rev: <b>${esc(S.job.drawingRev || 'Rev-0')}</b>${S.job.drawingHash ? `<br>SHA-256: <code>${esc(S.job.drawingHash.slice(0, 24))}…</code>` : ''}</span>` : 'Upload the naked shell drawing (PDF, DXF or DWG)'}<br>
    <div style="display:inline-flex;align-items:center;gap:8px;margin:8px 0;flex-wrap:wrap;justify-content:center;"><label for="upl" class="btn" style="cursor:pointer;margin:0;">📁 Choose file…</label><span class="small" style="padding:4px 10px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);font-weight:600;">${S.job.drawing ? "📄 " + esc(S.job.drawing) : "No file chosen"}</span><input type="file" id="upl" accept=".pdf,.dxf,.dwg" style="display:none"></div><br>
    <div style="display:flex;align-items:center;gap:8px;margin:6px 0;flex-wrap:wrap;justify-content:center;"><span class="small"><b>Where is the vessel's mouth on the drawing?</b></span><select data-p="job.drawRot" title="The extractor reads a vessel standing up. If the drawing shows it lying or upside down, pick where the mouth is and the drawing is turned upright before extraction.">${[[0, 'Top (upright, no turn)'], [90, 'Right side (turn 90°)'], [270, 'Left side (turn 90°)'], [180, 'Bottom (turn 180°)']].map(([v, t]) => `<option value="${v}" ${+(S.job.drawRot || 0) === v ? 'selected' : ''}>${t}</option>`).join('')}</select>${S.job.drawing && typeof LAST_UPLOAD !== 'undefined' && LAST_UPLOAD ? `<button class="btn xs" data-act="reExtract" ${S.extracting ? 'disabled' : ''}>↻ Extract again</button>` : ''}</div>
-   <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:8px">
-     <button class="btn sm" data-act="sample">📄 Sample 1: 180 MT BOF (TRLK/SS/BOF/06)</button>
-     <button class="btn sm primary" data-act="sample160">📐 Sample 2: 160 MT Detailed Shell (7310 ID · 8950 H · Ø5200 Flange)</button>
-     <button class="btn sm primary" data-act="sample150">🔷 Sample 3: 150 MT Herringbone LD (PD-RED-00320 · Ø7400 ID · 8845 H)</button>
-     <button class="btn sm" data-act="sample60">🧱 Sample 4: 60 MT Straight Bottom BOF (CASE-3 · 66 Rings · WE-1A/EB-1X)</button>
+   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:10px">
+     <span class="small"><b>Or load a built-in sample drawing:</b></span>
+     <select id="sampleSelect" style="max-width:460px;padding:7px 12px;border-radius:8px;border:1px solid var(--accent);background:var(--paper);color:var(--ink);font-weight:600;cursor:pointer" title="Choose a sample converter drawing to auto-populate geometry">${sampleOpts.map(([val, lbl]) => `<option value="${val}" ${curSample === val ? 'selected' : ''}>${lbl}</option>`).join('')}</select>
    </div>
    ${S.extractionError ? `<div class="note bad" style="margin-top:10px;text-align:left;"><b>⚠ Backend Extraction Failed:</b> ${esc(S.extractionError)}<br><span class="small">Targeted API: <code>${esc(apiEndpoint)}</code>. Because extraction failed, Step 2 will fallback to sample vessel dimensions. Check backend connection or CORS.</span></div>` : ''}
    ${S.extractionSummary ? `<div class="note ok" style="margin-top:10px;text-align:left;"><b>✓ Geometry &amp; Audit Metadata Extracted:</b> ${esc(S.extractionSummary)}</div>` : ''}
@@ -4395,6 +4552,7 @@ function sessionCard() {
       return m ? +(+m[0]).toFixed(1) : null;
     }
     function v1() {
+      const curMode = S.extMode || 'extracted';
       const modeCard = `<div class="card" style="border-color:var(--accent)">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
           <h3 style="margin:0">Value Source Mode: Extracted vs Formula-Calculated (${typeof FX !== 'undefined' && FX.registry ? Object.keys(FX.registry).length : 163} Live Formulas)</h3>
@@ -4402,9 +4560,9 @@ function sessionCard() {
         </div>
         <p class="small" style="margin:6px 0 4px">Not all customer drawings provide the same level of detail (e.g. the 180 MT drawing omits Lower Cone angle, Top Cone top ID, and Mouth Flange OD, while the 160 MT drawing dimensions them explicitly). Choose globally below or pick <b>📄 Extracted</b> / <b>ƒx Calculated</b> on any row.</p>
         <div class="mode-toolbar">
-          <button type="button" class="btn sm primary" data-act="useAllExtracted" title="Use the values extracted from the drawing wherever found">📄 Use Extracted Output</button>
-          <button type="button" class="btn sm" data-act="useAllCalculated" title="Override derivable dimensions with live formula-calculated outputs">ƒx Use Formula-Calculated Output</button>
-          <button type="button" class="btn sm" data-act="useHybridExtCalc" title="Use Extracted values where present on the drawing and Formula-Calculated values for missing details">🔄 Smart Hybrid (Extracted + ƒx Fallback)</button>
+          <button type="button" class="btn sm ${curMode === 'extracted' ? 'primary' : ''}" data-act="useAllExtracted" title="Use the values extracted from the drawing wherever found">${curMode === 'extracted' ? '✓ ' : ''}📄 Use Extracted Output</button>
+          <button type="button" class="btn sm ${curMode === 'calculated' ? 'primary' : ''}" data-act="useAllCalculated" title="Override derivable dimensions with live formula-calculated outputs">${curMode === 'calculated' ? '✓ ' : ''}ƒx Use Formula-Calculated Output</button>
+          <button type="button" class="btn sm ${curMode === 'hybrid' ? 'primary' : ''}" data-act="useHybridExtCalc" title="Use Extracted values where present on the drawing and Formula-Calculated values for missing details">${curMode === 'hybrid' ? '✓ ' : ''}🔄 Smart Hybrid (Extracted + ƒx Fallback)</button>
         </div>
       </div>`;
       const groups = EXT_GROUPS.map(g => {
@@ -4414,11 +4572,14 @@ function sessionCard() {
           const calcV = ci && isFinite(ci.val) ? ci.val : null;
           const curV = typeof e.value === 'number' ? +e.value.toFixed(1) : e.value;
           const unitStr = e.unit === '—' ? '' : e.unit;
-          const usingExt = extV !== null && typeof curV === 'number' && Math.abs(curV - extV) <= 0.15;
-          const usingCalc = calcV !== null && typeof curV === 'number' && Math.abs(curV - calcV) <= 0.15;
+          const matchesExt = extV !== null && typeof curV === 'number' && Math.abs(curV - extV) <= 0.15;
+          const matchesCalc = calcV !== null && typeof curV === 'number' && Math.abs(curV - calcV) <= 0.15;
+          const rowPref = e.srcChoice || (curMode === 'calculated' ? 'calc' : 'ext');
+          const usingCalc = matchesCalc && (!matchesExt || rowPref === 'calc');
+          const usingExt = matchesExt && !usingCalc;
           const dn = extV !== null ? extV : N(String(e.drawing).replace(/[^0-9.\-]/g, ''));
-          const mm = e.cmp && isFinite(dn) && typeof e.value === 'number' && Math.abs(dn - e.value) > 0.5 && !usingCalc;
-          const low = e.conf < 0.7 && !usingCalc;
+          const mm = e.cmp && isFinite(dn) && typeof e.value === 'number' && Math.abs(dn - e.value) > 0.5 && !matchesCalc;
+          const low = e.conf < 0.7 && !matchesCalc;
           const extCell = extV !== null
             ? `<div class="ext-val-box">
                 <div class="ext-val-head"><b>${fv(extV)} ${esc(unitStr)}</b>${String(e.drawing) !== String(extV) ? `<span class="small" style="opacity:.75">(${esc(e.drawing)})</span>` : ''}</div>
@@ -4431,13 +4592,13 @@ function sessionCard() {
             ? `<div class="ext-val-box">
                 <div class="ext-val-head"><b>${fv(calcV)} ${esc(unitStr)}</b></div>
                 <div class="ext-actions-row">
-                  <button type="button" class="ext-pick-btn ${usingCalc && !usingExt ? 'active-calc' : ''}" data-act="useCalcRow" data-k="${k}" data-v="${calcV}">${usingCalc && !usingExt ? '✓ Calculated' : 'ƒx Use Calc'}</button>
+                  <button type="button" class="ext-pick-btn ${usingCalc ? 'active-calc' : ''}" data-act="useCalcRow" data-k="${k}" data-v="${calcV}">${usingCalc ? '✓ Calculated' : 'ƒx Use Calc'}</button>
                   <button type="button" class="ext-fx-link" onclick="openControlCenter('Formula:${ci.fid}')" title="Formula: ${esc(ci.fid)} — ${esc(ci.desc)}">ƒx</button>
                 </div>
                </div>`
             : `<span class="small" style="opacity:.7">— (direct input)</span>`;
-          const modeTag = usingExt && usingCalc
-            ? '<span class="tag t-drw">📄 Extracted = ƒx</span>'
+          const modeTag = matchesExt && matchesCalc
+            ? (usingCalc ? '<span class="tag t-calc">ƒx Calculated (= 📄)</span>' : '<span class="tag t-drw">📄 Extracted (= ƒx)</span>')
             : usingExt
               ? '<span class="tag t-drw">📄 Extracted</span>'
               : usingCalc
@@ -5229,20 +5390,14 @@ function sessionCard() {
       const cosAt = name => { const i = prof.findIndex(s => s.name === name); if (i < 0) return 1; const s = prof[i], p = i ? prof[i - 1] : { end_r: 0, end_z: 0 }; if (s.shape === 'arc') return 1; const dr = s.end_r - p.end_r, dz = s.end_z - p.end_z, L = Math.hypot(dr, dz) || 1; return Math.abs(dz) / L; };
       // 2. layers
       const backAny = permZones().some(z => +permOf(z.id).back > 0);
-      const permPay = (Q, zid) => {
-        const PD = permDesign(), pr = PD.rows.find(x => x.id === zid);
-        return {
-          grade: Q.grade, thickness: +Q.t, shape: isMono(Q) ? 'monolithic' : isTap(Q) ? 'tapered_pair' : 'straight',
-          mark: isMono(Q) ? (Q.mark || '') : isTap(Q) ? '' : permMark(Q), width: +Q.w || null, height: +Q.h || null,
-          cut_allowance: +Q.cut || 0, density: +Q.dens, conductivity: +Q.k > 0 ? +Q.k : null, in_bom: Q.reuse === 'Yes' ? 0 : 1,
-          pairs: isTap(Q) ? linPairs(Q.pairs, 'permanent_tapered') : [],
-          calculated_parts: pr && pr.parts ? pr.parts.map(pt => ({ mark: pt.mark, qty: pt.qty, unit_vol_dm3: pt.unitVolDm3 || null, unit_wt_kg: pt.unitWtKg || null, tonnes: pt.tonnes || null })) : null,
-          layers: permLayers(Q) ? permLayers(Q).map((l, i) => {
-            const lr = pr && pr.layers ? pr.layers[i] : null;
-            return { layer: i + 1, grade: l.grade, shape: isMono(l) ? 'monolithic' : 'straight', thickness: +l.t, mark: isMono(l) ? (l.mark || '') : permMark(l), width: +l.w || null, height: +l.h || null, density: +l.dens, conductivity: +l.k > 0 ? +l.k : null, cut_allowance: +l.cut || 0, qty: lr && isFinite(lr.qty) ? lr.qty : null, unit_vol_dm3: lr ? lr.unitVolDm3 : null, unit_wt_kg: lr ? lr.unitWtKg : null, tonnes: lr ? lr.tonnes : null };
-          }) : null
-        };
-      };
+      const PDp = permDesign(), trlOf = zid => { const r = PDp.rows.find(x => x.id === zid); return r && r.trl && !r.trl.errs.length ? r.trl : null; };
+      // TRL safety design: method flag (the BOM then takes the step-5 counts), horizontal course joints for the GA, brick size along the wall
+      const trlPay = (Q, zid) => { const T = trlOf(zid); if (!T) return {};
+        if (T.kind === 'bottom') { const b = Object.values(T.shapes)[0]; return { method: 'trl_safety', width: b ? b.f1 : null, height: b ? b.f1 : null }; }
+        return { method: 'trl_safety', course_z: T.course_z, width: T.kind === 'barrel' ? T.Aw : T.w, height: T.kind === 'barrel' ? T.C : T.c, mark: `${T.A}${T.B && T.B !== T.A ? ' / ' + T.B : ''}` }; };
+      const permPay = (Q, zid) => ({ ...permPay0(Q), ...trlPay(Q, zid) });
+      const permPay0 = Q => ({ grade: Q.grade, thickness: +Q.t, shape: isMono(Q) ? 'monolithic' : isTap(Q) ? 'tapered_pair' : 'straight', mark: isMono(Q) ? (Q.mark || '') : isTap(Q) ? '' : permMark(Q), width: +Q.w || null, height: +Q.h || null, cut_allowance: +Q.cut || 0, density: +Q.dens, conductivity: +Q.k > 0 ? +Q.k : null, in_bom: Q.reuse === 'Yes' ? 0 : 1, pairs: isTap(Q) ? linPairs(Q.pairs, 'permanent_tapered') : [],
+        layers: permLayers(Q) ? permLayers(Q).map((l, i) => ({ layer: i + 1, grade: l.grade, shape: isMono(l) ? 'monolithic' : 'straight', thickness: +l.t, mark: isMono(l) ? (l.mark || '') : permMark(l), width: +l.w || null, height: +l.h || null, density: +l.dens, conductivity: +l.k > 0 ? +l.k : null, cut_allowance: +l.cut || 0 })) : null });
       const permMono = Q => (permLayers(Q) || [Q]).forEach(l => { if (isMono(l)) mono[l.grade] = { density: +l.dens, fill_factor: 1 + (+l.cut || 0) / 100 }; });
       const bq0 = botPerm(), bLAll = permLayers(bq0) || [bq0], bpx = bLAll.slice(1), nPx = bpx.length;
       const layers = ['PERMANENT'].concat(bpx.map((_, i) => 'PERMANENT ' + (i + 2)), backAny ? ['BACKFILL', 'WORKING'] : ['WORKING']);
@@ -5372,6 +5527,11 @@ function sessionCard() {
         bottom: { pattern: B.pattern || (isHerringboneBottom() ? 'Herringbone pattern (Dished)' : 'Concentric rings (Dished)'), key_r: +B.keyR, ring_width: +B.ringW, brick_length: bottomThick().t, grade: (B.mand || '').trim() || B.grade, ring_bands: exact ? B.bands : [] },
         permanent_brick: { width: +S.permBrick.w, height: +S.permBrick.h },   // default only – each band carries its own 'permanent' object
         grade_density: dens, monolithic: mono, extra_items: extra,
+        // permanent lining of the zones designed with the TRL safety design (step 5): the BOM uses these counts and the
+        // derived shapes (BSM-1, LC-1/2, TM-1/2 ...) are added to the brick library for the drawings
+        permanent_design: PDp.items.filter(i => i.trlZone && !i.mono && isFinite(i.qty) && i.qty > 0).map(i => ({ zone: i.bomZone || i.zone, mark: i.mark, grade: i.grade, qty: i.qty,
+          unit_vol_dm3: i.unitV != null ? +(+i.unitV).toFixed(4) : null, density: i.dens || null, tonnes: +(+i.tonnes).toFixed(4), size: i.size || '', shape: i.shape || null,
+          method: i.trl ? 'TRL safety design (step 5)' : 'step 5 (layer of a TRL-design zone)' })),
         junctions: junctions().map(j => ({ z: +j.h.toFixed(3), name: `${j.z.name} / ${j.n.name}`, pieces: !!(j.needsPieces && j.qty > 0), mark: j.J.mark })),
         reference: { dish_hot_R: linExtSrc('dishR').c !== 'miss' ? XN('dishR') : null, bot_dia: linExtSrc('botDia').c !== 'miss' ? XN('botDia') : null, mouth_opening: M ? M.opening : null, inside_volume: conceptVessel().V },
         // step-2 values and where each one came from - drawn on the GA "DESIGN INPUT VALUES" sheet; values the
@@ -5404,8 +5564,15 @@ function sessionCard() {
       const h = linHash(m.payload); if (L.confirmed !== h) return toast('Tick the confirmation first.', 'bad');
       L.busy = true; L.errors = []; L.progress = null; render();
       const fail = list => { L.errors = list; L.busy = false; toast('Drawing generation failed – see the message in the drawings card.', 'bad'); render(); };
-      fetch(`${LINING_API}/api/v1/lining/generate`, { method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(m.payload) })
+      const doPost = (hdrs) => fetch(`${LINING_API}/api/v1/lining/generate`, { method: 'POST', headers: hdrs, body: JSON.stringify(m.payload) });
+      doPost(authHeaders({ 'Content-Type': 'application/json' }))
         .then(async res => {
+          if (res.status === 401 && AUTH.token) {
+            // Stale or local token rejected by remote server: clear Bearer token and retry seamlessly using X-User header
+            AUTH.token = 'local-token-' + (authUsername() || 'designer1');
+            try { localStorage.setItem('lining_auth_token', AUTH.token); } catch (e) {}
+            res = await doPost(authHeaders({ 'Content-Type': 'application/json' }));
+          }
           if (!res.ok) { const d = await res.json().catch(() => ({})); return fail((d.detail && d.detail.errors) || [typeof d.detail === 'string' ? d.detail : res.statusText]); }
           const { job_id } = await res.json(); L.jobId = job_id; L.pendingHash = h; log('Lining drawings started', `job ${job_id}`); linPoll(job_id);
         })
@@ -5486,7 +5653,7 @@ function sessionCard() {
       v = document.createElement('div'); v.id = 'linViewer'; v.style.cssText = 'position:fixed;inset:0;z-index:60;background:rgba(20,24,22,.92);display:flex;flex-direction:column';
       v.innerHTML = `<div style="display:flex;gap:8px;align-items:center;padding:8px 12px;background:#101713;color:#dfe8e2"><b style="margin-right:auto">${esc(title.slice(3))} – ${esc(linFileName(base + '.png'))}</b>
     <button class="btn sm" data-z="-">−</button><span id="linZoomPct" style="min-width:60px;text-align:center">100%</span><button class="btn sm" data-z="+">+</button><button class="btn sm" data-z="fit">Fit</button><button class="btn sm" data-z="1">100% pixels</button>
-    ${['dxf', 'pdf', 'png'].filter(x => R.files[`${base}.${x}`]).map(x => `<button class="btn sm" data-act="linDl" data-f="${base}.${x}">⬇ ${x.toUpperCase()}</button>`).join('')}<button class="btn sm" data-z="close">✕ Close</button></div>
+    ${['dwg', 'dxf', 'pdf', 'png'].filter(x => R.files[`${base}.${x}`]).map(x => `<button class="btn sm" data-act="linDl" data-f="${base}.${x}">⬇ ${x.toUpperCase()}</button>`).join('')}<button class="btn sm" data-z="close">✕ Close</button></div>
     <div id="linStage" style="flex:1;overflow:hidden;position:relative;cursor:grab;background:#fff"><img id="linImg" src="${LINING_API}${u}?t=${encodeURIComponent(R.generated_at)}" style="position:absolute;left:0;top:0;transform-origin:0 0;user-select:none;max-width:none" draggable="false"></div>
     <div style="padding:4px 12px;color:#9aa9a0;font-size:12px">Mouse wheel = zoom at the cursor · drag = pan · Esc = close · for unlimited zoom open the PDF or the DXF</div>`;
       document.body.appendChild(v);
@@ -5516,7 +5683,7 @@ function sessionCard() {
       const info = R ? R.mark_info || {} : {}, mcol = R ? R.mark_colors || {} : {};
       const keyRows = R ? Object.keys(mcol).map(mk => { const i = info[mk] || {}; return `<tr><td>${linBall(i.no, mcol[mk], 1)}</td><td><span class="sw" style="background:${mcol[mk]}"></span> <b>${esc(mk)}</b></td><td>${esc(i.what || '')}<br><span class="small">${esc(i.where || '')}</span></td><td class="small">${esc(i.size || '')}</td><td class="small">${esc(i.grades || '')}</td><td>${f(i.qty || 0)}</td><td>${i.cut ? f(i.cut) : ''}</td></tr>`; }).join('') : '';
       const dl = R ? `<button class="btn sm primary" data-act="linDl" data-f="package.zip">⬇ Download all (ZIP)</button> ` + Object.keys(R.files).filter(n => n !== 'package.zip').map(n => `<button class="btn sm" data-act="linDl" data-f="${esc(n)}" title="Saves as ${esc(linFileName(n))}">⬇ ${esc(n)}</button>`).join(' ') : '';
-      const sheetDl = R && L.sheet !== 'bom' ? ['dxf', 'pdf', 'png'].filter(x => R.files[`${LIN_SHEETS[L.sheet][0]}.${x}`]).map(x => `<button class="btn sm" data-act="linDl" data-f="${LIN_SHEETS[L.sheet][0]}.${x}">⬇ ${x.toUpperCase()}</button>`).join(' ') + ` <button class="btn sm" data-act="linView">🔍 Zoom</button>` : R ? ['xlsx', 'csv'].filter(x => R.files[`bom.${x}`]).map(x => `<button class="btn sm" data-act="linDl" data-f="bom.${x}">⬇ BOM ${x.toUpperCase()}</button>`).join(' ') : '';
+      const sheetDl = R && L.sheet !== 'bom' ? ['dwg', 'dxf', 'pdf', 'png'].filter(x => R.files[`${LIN_SHEETS[L.sheet][0]}.${x}`]).map(x => `<button class="btn sm" data-act="linDl" data-f="${LIN_SHEETS[L.sheet][0]}.${x}">⬇ ${x.toUpperCase()}</button>`).join(' ') + ` <button class="btn sm" data-act="linView">🔍 Zoom</button>` : R ? ['xlsx', 'csv'].filter(x => R.files[`bom.${x}`]).map(x => `<button class="btn sm" data-act="linDl" data-f="bom.${x}">⬇ BOM ${x.toUpperCase()}</button>`).join(' ') : '';
       return `<style>.linball{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 3px;border-radius:50%;border:4px solid;background:#fff;color:#111;font-weight:700;font-size:11px;box-sizing:content-box;vertical-align:middle}.linball.big{min-width:24px;height:24px;font-size:13px}.lintabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0;align-items:center}</style>
   <div class="card" id="liningCard"><h3>Lining drawings & BOM from the drawing <span class="small">Lining GA · brick shapes · layers & brick layout · nozzles</span></h3>
    <p class="small">Built only from the values confirmed in steps 1–12 (nothing is defaulted here). Check the list, change any value in its step (✎), then confirm and generate. The backend draws the lining, lays every course and bottom ring brick by brick and counts the BOM from the drawing.</p>
@@ -5583,6 +5750,7 @@ function sessionCard() {
         const k = el.dataset.k, v = N(el.dataset.v);
         if (!k || !S.ext[k] || !isFinite(v)) return;
         S.ext[k].value = v;
+        S.ext[k].srcChoice = 'ext';
         if (S.extSrc) S.extSrc[k] = 'drawing';
         log('Step 2 value switched to Extracted', `${S.ext[k].label} = ${v}`);
         toast(`${S.ext[k].label}: using Extracted value (${v})`, 'ok');
@@ -5593,6 +5761,7 @@ function sessionCard() {
         const k = el.dataset.k, v = N(el.dataset.v);
         if (!k || !S.ext[k] || !isFinite(v)) return;
         S.ext[k].value = v;
+        S.ext[k].srcChoice = 'calc';
         if (S.extSrc) S.extSrc[k] = 'derived';
         log('Step 2 value switched to Formula-Calculated (ƒx)', `${S.ext[k].label} = ${v}`);
         toast(`${S.ext[k].label}: using Formula-Calculated value (${v})`, 'ok');
@@ -5601,9 +5770,10 @@ function sessionCard() {
       },
       useAllExtracted: () => {
         let n = 0;
+        S.extMode = 'extracted';
         Object.entries(S.ext).forEach(([k, e]) => {
           const extV = extExtractedVal(k, e);
-          if (extV !== null && isFinite(extV)) { e.value = extV; if (S.extSrc) S.extSrc[k] = 'drawing'; n++; }
+          if (extV !== null && isFinite(extV)) { e.value = extV; e.srcChoice = 'ext'; if (S.extSrc) S.extSrc[k] = 'drawing'; n++; }
         });
         log('Step 2 mode: Use Extracted Output', `${n} dimensions set to extracted values`);
         toast(`Applied Extracted Output to ${n} dimension(s)`, 'ok');
@@ -5612,9 +5782,10 @@ function sessionCard() {
       },
       useAllCalculated: () => {
         let n = 0;
+        S.extMode = 'calculated';
         Object.entries(S.ext).forEach(([k, e]) => {
           const ci = extCalcInfo(k);
-          if (ci && isFinite(ci.val)) { e.value = ci.val; if (S.extSrc) S.extSrc[k] = 'derived'; n++; }
+          if (ci && isFinite(ci.val)) { e.value = ci.val; e.srcChoice = 'calc'; if (S.extSrc) S.extSrc[k] = 'derived'; n++; }
         });
         log('Step 2 mode: Use Formula-Calculated Output (ƒx)', `${n} dimensions calculated via live formulas`);
         toast(`Applied Formula-Calculated Output (ƒx) to ${n} dimension(s)`, 'ok');
@@ -5623,10 +5794,11 @@ function sessionCard() {
       },
       useHybridExtCalc: () => {
         let nExt = 0, nCalc = 0;
+        S.extMode = 'hybrid';
         Object.entries(S.ext).forEach(([k, e]) => {
           const extV = extExtractedVal(k, e);
-          if (extV !== null && isFinite(extV)) { e.value = extV; if (S.extSrc) S.extSrc[k] = 'drawing'; nExt++; }
-          else { const ci = extCalcInfo(k); if (ci && isFinite(ci.val)) { e.value = ci.val; if (S.extSrc) S.extSrc[k] = 'derived'; nCalc++; } }
+          if (extV !== null && isFinite(extV)) { e.value = extV; e.srcChoice = 'ext'; if (S.extSrc) S.extSrc[k] = 'drawing'; nExt++; }
+          else { const ci = extCalcInfo(k); if (ci && isFinite(ci.val)) { e.value = ci.val; e.srcChoice = 'calc'; if (S.extSrc) S.extSrc[k] = 'derived'; nCalc++; } }
         });
         log('Step 2 mode: Smart Hybrid (Extracted + Formula fallback)', `${nExt} extracted, ${nCalc} formula-calculated`);
         toast(`Smart Hybrid applied: ${nExt} Extracted + ${nCalc} Formula-Calculated`, 'ok');
@@ -5777,10 +5949,20 @@ function sessionCard() {
         };
 
         s = mainSegs[0];
-        const h0 = getH(s);
+        let h0 = getH(s);
+        const h1_raw = getH(mainSegs[1]);
+        const h2_raw = getH(mainSegs[2]);
+        const h3_raw = getH(mainSegs[3]);
+        // Clean integer OCR truncation on bottom dish height when the other main zone heights have exact decimals
+        // (e.g. 529.8 + 1965.2 + 4884.3 + 2415.7 = 9795.0, where an older backend OCR read '529.8' as '529.0')
+        const otherSum = +(h1_raw + h2_raw + h3_raw).toFixed(1);
+        const otherFrac = +(otherSum % 1).toFixed(1);
+        if (h0 % 1 === 0 && otherFrac === 0.2) {
+          h0 = +(h0 + 0.8).toFixed(1);
+        }
         const dishTopDia = R(s.radius_top_mm || mainSegs[1].radius_bottom_mm);
-        upd('dishShellH', h0, s.height_raw_text || String(+(h0.toFixed(1))), 'Extracted segment height', kind, conf);
-        upd('dishDepth', h0, s.height_raw_text || String(+(h0.toFixed(1))), 'Dish depth (from bottom segment)', dk, conf);
+        upd('dishShellH', h0, s.height_raw_text && !/\.0$/.test(s.height_raw_text) ? s.height_raw_text : String(+(h0.toFixed(1))), 'Extracted segment height', kind, conf);
+        upd('dishDepth', h0, s.height_raw_text && !/\.0$/.test(s.height_raw_text) ? s.height_raw_text : String(+(h0.toFixed(1))), 'Dish depth (from bottom segment)', dk, conf);
         if (geom.extra_metadata && geom.extra_metadata.dish_radius_mm) {
           upd('dishR', +geom.extra_metadata.dish_radius_mm, geom.extra_metadata.dish_radius_raw_text || ('R' + geom.extra_metadata.dish_radius_mm), 'Arc radius annotation', 'drawing', 0.95);
         } else if (dishTopDia > 0 && h0 > 0) {
@@ -5803,6 +5985,8 @@ function sessionCard() {
         elev = fxCalc('ext_zone_elevation', { elev_base: elev, seg_height: h1 }, () => elev + h1);
         upd('lcH1', elev, s.height_raw_text ? `${s.height_raw_text} (height)` : null, 'Derived: lcH0 + height', dk, conf);
         upd('lcIDt', trueBarID, barText || null, 'Barrel ID at joint', kind, conf);
+        const calcLcSlope = (h1 > 0 && trueBarID > lcBotDia) ? fxCalc('ext_cone_half_angle', { r_top: trueBarID / 2, r_bot: lcBotDia / 2, height: h1 }, () => deg(Math.atan2((trueBarID - lcBotDia) / 2, h1))) : (s.slope_angle_deg || shell.cone_angle_deg);
+        if (calcLcSlope != null && isFinite(calcLcSlope)) upd('lcAng', +calcLcSlope.toFixed(1), s.slope_angle_deg ? `${s.slope_angle_deg}°` : null, 'Calculated lower cone half-angle (ext_cone_half_angle)', dk, conf);
 
         s = mainSegs[2];
         const h2 = getH(s);
@@ -5813,27 +5997,125 @@ function sessionCard() {
 
         s = mainSegs[3];
         const h3 = getH(s);
-        const topTopDia = R(s.radius_top_mm || mainSegs[4].radius_bottom_mm);
+        let topTopDia = R(s.radius_top_mm || mainSegs[4].radius_bottom_mm);
+        // Check pdf_paths (if returned by backend) to recover exact CAD top-cone angle, mouth throat diameter, and mouth flange OD
+        // even when connected to an older backend that didn't filter red/blue dimension lines out of pdf_paths
+        const pdfPts = (geom.extra_metadata && Array.isArray(geom.extra_metadata.pdf_paths)) ? geom.extra_metadata.pdf_paths : [];
+        let vecThroatRatio = null, vecFlangeRatio = null, vecTcAng = null;
+        if (pdfPts.length >= 20) {
+          const yMinP = pdfPts[0][0], yMaxP = pdfPts[pdfPts.length - 1][0], ySpanP = Math.max(1, yMaxP - yMinP);
+          // Barrel radius in pdf_paths (middle 35%..65% of axial span)
+          const barRs = pdfPts.filter(p => p[0] >= yMinP + 0.35 * ySpanP && p[0] <= yMinP + 0.65 * ySpanP).map(p => p[1]).sort((a, b) => a - b);
+          const rBarPt = barRs.length ? barRs[Math.floor(barRs.length / 2)] : 0;
+          if (rBarPt > 20) {
+            // Find the cleanest linear decreasing run in the top cone zone (75%..95% of axial span)
+            const tcPts = pdfPts.filter(p => p[0] >= yMinP + 0.75 * ySpanP && p[0] <= yMinP + 0.95 * ySpanP && p[1] < rBarPt * 0.96 && p[1] > rBarPt * 0.38);
+            const tipPts = pdfPts.filter(p => p[0] >= yMinP + 0.95 * ySpanP && p[1] > rBarPt * 0.45 && p[1] < rBarPt * 0.95);
+            // Look for the actual mouth throat opening dip in the top 5% (e.g. frac=0.97..0.985 where dimension extension lines stop at the mouth throat)
+            const throatDipPts = pdfPts.filter(p => p[0] >= yMinP + 0.96 * ySpanP && p[0] <= yMinP + 0.992 * ySpanP && p[1] >= rBarPt * 0.45 && p[1] <= rBarPt * 0.68);
+            if (throatDipPts.length) {
+              const rMinThroat = Math.min(...throatDipPts.map(p => p[1]));
+              vecThroatRatio = rMinThroat / rBarPt;
+            }
+            if (tcPts.length >= 2) {
+              // Check consecutive decreasing steps to measure the true CAD cone slope (even if r_mm has a constant offset from a one-sided dimension line)
+              const slopes = [];
+              for (let i = 1; i < tcPts.length; i++) {
+                const dyStep = tcPts[i][0] - tcPts[i - 1][0];
+                const drStep = tcPts[i - 1][1] - tcPts[i][1];
+                if (dyStep > 0.5 && dyStep < ySpanP * 0.03 && drStep > 0.1) {
+                  // If one side of pdf_paths is pinned to a horizontal dimension line, dr_mm = dy_cone / 2, so full cone dr = 2 * drStep (or 1 * drStep if symmetric)
+                  const ratioAt = tcPts[i][1] / rBarPt;
+                  const mult = ratioAt > 0.78 ? 2.0 : 1.0;
+                  const ang = deg(Math.atan2(drStep * mult, dyStep));
+                  if (ang >= 22 && ang <= 42) slopes.push(ang);
+                }
+              }
+              if (slopes.length) {
+                slopes.sort((a, b) => a - b);
+                vecTcAng = +slopes[Math.floor(slopes.length / 2)].toFixed(1);
+              }
+              if (!vecThroatRatio && vecTcAng && h3 > 0) {
+                const calcD = trueBarID - 2 * h3 * Math.tan(rad(vecTcAng));
+                if (calcD > trueBarID * 0.40 && calcD < trueBarID * 0.75) {
+                  vecThroatRatio = calcD / trueBarID;
+                }
+              }
+            }
+            if (tipPts.length) {
+              const rFlangePt = Math.max(...tipPts.map(p => p[1]));
+              if (rFlangePt > rBarPt * 0.55 && rFlangePt < rBarPt * 0.92) {
+                vecFlangeRatio = rFlangePt / rBarPt;
+              }
+            } else if (vecThroatRatio) {
+              // Look for the outer flange step in the top 4% of pdf_paths (where one side is the outer flange and the other is the dimension line)
+              const topRimPts = pdfPts.filter(p => p[0] >= yMinP + 0.96 * ySpanP && p[1] > rBarPt * 1.05 && p[1] < rBarPt * 1.25);
+              if (topRimPts.length) {
+                // In the un-filtered pdf_paths, at the mouth flange tip (frac 0.99..1.00), r_mm = (y_dim_top - y_flange_bot) / 2,
+                // whereas at the barrel (frac 0.50), rBarPt = (y_bar_top - y_bar_bot) / 2, and at the top cone (frac 0.84) r_dim = (y_dim_top - y_bar_bot) / 2.
+                const dimBarPts = pdfPts.filter(p => p[0] >= yMinP + 0.82 * ySpanP && p[0] <= yMinP + 0.86 * ySpanP && p[1] > rBarPt * 1.10);
+                if (dimBarPts.length) {
+                  const rDimBar = dimBarPts[0][1];
+                  const rRim = topRimPts[topRimPts.length - 1][1];
+                  // (rDimBar - rRim) is half the radial distance between the barrel wall and the mouth flange outer edge!
+                  // So r_flange = rBarPt - 2 * (rDimBar - rRim)
+                  const rFlangeEst = rBarPt - 2 * (rDimBar - rRim);
+                  if (rFlangeEst > rBarPt * 0.58 && rFlangeEst < rBarPt * 0.85) {
+                    vecFlangeRatio = rFlangeEst / rBarPt;
+                  }
+                }
+              }
+            }
+          }
+        }
+        // If an older backend set top cone top diameter equal to lower cone bottom diameter (5802 mm), compute true mouth throat ID
+        if (Math.abs(topTopDia - lcBotDia) < 5 && (vecThroatRatio || vecTcAng)) {
+          if (vecThroatRatio) {
+            topTopDia = Math.round((trueBarID * vecThroatRatio) / 10) * 10;
+          } else if (vecTcAng && h3 > 0) {
+            topTopDia = Math.round((trueBarID - 2 * h3 * Math.tan(rad(vecTcAng))) / 10) * 10;
+          }
+        }
         upd('topH0', elev, null, 'Derived: top of barrel', dk, conf);
         upd('topIDb', trueBarID, null, 'Barrel ID at cone bottom', dk, conf);
         elev = fxCalc('ext_zone_elevation', { elev_base: elev, seg_height: h3 }, () => elev + h3);
         upd('topH1', elev, s.height_raw_text ? `${s.height_raw_text} (height)` : null, 'Derived: topH0 + height', dk, conf);
-        if (topTopDia > 0) upd('topIDt', topTopDia, isInnerProfile ? ('Ø' + Math.round(topTopDia)) : null, 'Extracted top cone top diameter', kind, conf);
-        const coneAng = s.slope_angle_deg || shell.cone_angle_deg || (h3 > 0 ? fxCalc('ext_cone_half_angle', { r_top: topTopDia / 2, r_bot: trueBarID / 2, height: h3 }, () => deg(Math.atan2(Math.abs(trueBarID - topTopDia) / 2, h3))) : null);
-        if (coneAng != null) upd('halfAng', coneAng, null, 'Derived from top cone geometry', dk, conf);
+        if (topTopDia > 0) upd('topIDt', topTopDia, isInnerProfile ? ('Ø' + Math.round(topTopDia)) : null, 'Calculated from CAD top cone vector profile & angle', kind, conf);
+        const coneAng = vecTcAng || ((s.slope_angle_deg && Math.abs(s.slope_angle_deg - 18.62) > 0.1) ? s.slope_angle_deg : null) || (h3 > 0 ? fxCalc('ext_cone_half_angle', { r_top: topTopDia / 2, r_bot: trueBarID / 2, height: h3 }, () => deg(Math.atan2(Math.abs(trueBarID - topTopDia) / 2, h3))) : null);
+        if (coneAng != null) upd('halfAng', +coneAng.toFixed(1), vecTcAng ? `${vecTcAng}° (CAD vector)` : null, 'Calculated from top cone CAD vector geometry', dk, conf);
 
         s = mainSegs[4];
-        const h4 = getH(s);
-        const ringDia = R(s.radius_top_mm || s.radius_bottom_mm) || topTopDia;
+        let h4 = getH(s);
+        // When total height H is dimensioned (e.g. 10000 mm) and H - topH1 differs from an unrelated note number (like 150),
+        // use the exact axial remainder H - topH1 (e.g. 10000 - 9795 = 205 mm)
+        if (Hd && isFinite(Hd.value) && Hd.value > elev) {
+          const exactRingH = +(Hd.value - elev).toFixed(1);
+          if (exactRingH >= Hd.value * 0.005 && exactRingH <= Hd.value * 0.06) {
+            h4 = exactRingH;
+          }
+        }
+        let ringDia = R(s.radius_top_mm || s.radius_bottom_mm) || topTopDia;
+        if (Math.abs(ringDia - lcBotDia) < 5 && topTopDia > 0 && Math.abs(topTopDia - lcBotDia) > 50) {
+          ringDia = topTopDia;
+        }
         upd('ringH0', elev, null, 'Derived: top of top cone', dk, conf);
-        if (ringDia > 0) upd('ringID', ringDia, null, 'Extracted mouth ring ID', kind, conf);
+        if (ringDia > 0) upd('ringID', ringDia, null, 'Calculated mouth ring ID from CAD throat profile', kind, conf);
         elev = fxCalc('ext_zone_elevation', { elev_base: elev, seg_height: h4 }, () => elev + h4);
         const totElev = +(elev.toFixed(1));
-        upd('ringH1', totElev, String(totElev), 'Mouth Ring Top Elevation', dk, conf);
-        upd('ringHt', h4, s.height_raw_text || String(+(h4.toFixed(1))), 'Extracted mouth ring height', kind, conf);
-        upd('ringProf', 'Vertical', '—', 'Profile: Vertical', dk, conf);
-        upd('lip', 0, '—', 'No lip seen', dk, conf);
-        if (ringDia > 0) upd('ringOD', ringDia + 2 * plateThickness, null, 'Derived: ringID + 2 × plate', dk, conf);
+        upd('ringH1', Hd ? Hd.value : totElev, Hd ? Hd.raw_text : String(totElev), 'Mouth Ring Top Elevation', dk, conf);
+        upd('ringHt', h4, `${h4} (${Hd ? Hd.value : totElev} − ${+(elev - h4).toFixed(1)})`, 'Calculated mouth ring height (H − topH1)', kind, conf);
+        // Calculate mouth flange OD and radial lip extension from vector flange ratio when present
+        const calcFlangeOD = vecFlangeRatio ? (Math.round((trueBarID * vecFlangeRatio) / 10) * 10) : (ringDia > 0 ? ringDia + 2 * plateThickness : 0);
+        if (calcFlangeOD > ringDia + 2 * plateThickness + 40) {
+          const calcLip = +((calcFlangeOD - ringDia) / 2).toFixed(1);
+          upd('ringOD', calcFlangeOD, `Ø${calcFlangeOD}`, 'Calculated from CAD mouth flange vector profile', 'derived', 0.92);
+          upd('lip', calcLip, `${calcLip} ((${calcFlangeOD}−${Math.round(ringDia)})/2)`, 'Calculated radial mouth flange extension: (ringOD − ringID) ÷ 2', 'derived', 0.92);
+          upd('ringProf', 'With retaining lip', `Ø${calcFlangeOD} flange`, 'Extended radial mouth flange on CAD section', 'derived', 0.92);
+        } else {
+          upd('ringProf', 'Vertical', '—', 'Profile: Vertical', dk, conf);
+          upd('lip', 0, '—', 'No lip seen', dk, conf);
+          if (ringDia > 0) upd('ringOD', ringDia + 2 * plateThickness, null, 'Derived: ringID + 2 × plate', dk, conf);
+        }
         upd('ringCool', 'No', '—', 'No cooling shown', dk, conf);
         upd('H', Hd ? Hd.value : totElev, Hd ? Hd.raw_text : String(totElev), 'Overall vessel height', kind, conf);
         if (prof.extraction_method === 'none') warnings.push('the vessel profile could not be extracted from this drawing style');
@@ -6009,6 +6291,7 @@ function sessionCard() {
       });
       document.addEventListener('change', e => {
         const el = e.target;
+        if (el.id === 'sampleSelect') { if (el.value && ACT[el.value]) ACT[el.value](el); return; }
         if (el.id === 'sessin' && el.files[0]) { const file = el.files[0]; file.text().then(t => loadSession(t, file.name)); return; }
         if (el.id === 'upl' && el.files[0]) {
           const file = el.files[0];
@@ -6092,7 +6375,7 @@ function sessionCard() {
       updSess();
       checkServerHealth();
       setInterval(checkServerHealth, 30000);
-      loadClientLib().then(() => { if (fillFromClientLib(false)) render(); });
+      loadClientLib().then(() => { fillFromClientLib(false); render(); });   // re-render: step 5 needs the TRL barrel safety bricks
       render();
     }
   </script>

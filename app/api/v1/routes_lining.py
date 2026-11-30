@@ -172,4 +172,11 @@ async def get_client_library() -> dict:
     for key, name in (("assemblies", "client_assemblies.json"), ("safety_bricks", "client_safety_bricks.json")):
         f = folder / name
         out[key] = json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+    if not out.get("safety_bricks"):
+        # TRL barrel safety bricks (TYP1-TYP30) from the TRL brick library - step 5 picks the barrel pair from them
+        lib = folder / "trl_brick_library.json"
+        if lib.exists():
+            bricks = json.loads(lib.read_text(encoding="utf-8")).get("bricks", [])
+            out["safety_bricks"] = {"source": "trl_brick_library.json",
+                                    "bricks": [b for b in bricks if b.get("shape_family") == "barrel_safety_brick"]}
     return out

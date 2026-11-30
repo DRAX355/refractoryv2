@@ -300,8 +300,14 @@ def check_belpahar_manufacturing_limits(lib_by_mark, bom, f=None):
         d = b.get("dimensions_mm") or {}
         checked += 1
 
-        # 1. Brick length check
-        L = d.get("length") or d.get("overall_length") or d.get("h") or d.get("C")
+        # 1. Brick length check (for safety/permanent bricks laid flat against the shell, 'length' in dimensions_mm is the
+        #    radial layer thickness 114/125/150 mm while the brick's longest dimension is width/thickness 200-300 mm)
+        if fam in ("safety_lining_std", "safety_lining_rect"):
+            L = max([float(d[k]) for k in ("length", "width", "thickness") if isinstance(d.get(k), (int, float))] or [0]) or None
+        else:
+            L = d.get("length") or d.get("overall_length") or d.get("h") or d.get("C")
+            if isinstance(L, (int, float)) and L < min_len and (m.startswith(("PL-", "BSM-", "LC-", "TM-")) or b.get("source") == "TRL safety design (step 5)"):
+                L = max([float(d[k]) for k in ("length", "width", "thickness", "width_top", "width_bottom", "h", "a", "b") if isinstance(d.get(k), (int, float))] or [L])
         if isinstance(L, (int, float)):
             if L > max_len + 1e-6:
                 violations.append(f"{m}: length {L:g} mm > Belpahar max {max_len:g} mm")

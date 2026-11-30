@@ -95,11 +95,14 @@ def size_text(b):
 
 
 def build_bom(sheet, lib, courses, rings, vols, nozzles, st, densities, cone_gaps=(), monolithic=None,
-              extra_items=None, junctions=None):
+              extra_items=None, junctions=None, perm_design=None, perm_trl_bands=()):
     """Returns {"lines": [...], "by_grade": {...}, "total_t", "flags": [...]}.
     densities: {grade: g/cm3} and optionally {"band|zone|grade": g/cm3} for a zone-specific density.
     monolithic: {grade: {"density", "fill_factor"}} - layers laid as castable / filling (volume, not bricks).
-    extra_items: lines taken as entered in the UI (special assemblies, junction pieces)."""
+    extra_items: lines taken as entered in the UI (special assemblies, junction pieces).
+    perm_design: permanent-lining lines of the zones designed with the TRL safety design in step 5 (bottom BSM-1
+    per layer, LC / TM marks per course, barrel TYP pair per ring - counts already rounded up per TRL Q8);
+    perm_trl_bands: the bands of those zones, whose permanent layer is then not counted again by volume."""
     by_mark = {b["mark"]: b for b in lib.get("bricks", [])}
     allow = float(st.get("cut_allowance", 0) or 0)
     monolithic = monolithic or {}
@@ -176,6 +179,8 @@ def build_bom(sheet, lib, courses, rings, vols, nozzles, st, densities, cone_gap
             continue
         if not perm_in_bom:
             continue
+        if row["band"] in perm_trl_bands:                  # counted brick by brick in step 5 (TRL safety design), below
+            continue
         band_def = next((b for b in sheet.bands if b["name"] == row["band"]), {})
         perm_cfg = band_def.get("permanent") or {}
         if perm_cfg.get("in_bom") == 0:
@@ -229,6 +234,32 @@ def build_bom(sheet, lib, courses, rings, vols, nozzles, st, densities, cone_gap
             flags.append("No standard permanent-lining brick in library - permanent lining given as volume only")
     if not perm_in_bom and sheet.L > 1:
         flags.append("Permanent lining is reused (reline) - drawn, but left out of the BOM")
+    # 3b. permanent lining of the TRL-design zones: counts, unit volumes and densities exactly as in step 5
+    for it in perm_design or []:
+        try:
+            q = float(it.get("qty") or 0)
+        except (TypeError, ValueError):
+            q = 0
+        if q <= 0 or not it.get("mark"):
+            continue
+        mark, zone, grade = str(it["mark"]), str(it.get("zone") or ""), str(it.get("grade") or "")
+        b = by_mark.get(mark, {})
+        uv = it.get("unit_vol_dm3")
+        how = it.get("method") or "step 5"
+        if uv in (None, ""):
+            uv, how = unit_volume(b) if b else (None, "no unit volume")
+        rho = it.get("density")
+        rsrc = "permanent lining step (zone density)"
+        if rho in (None, "", 0):
+            rho, rsrc = dens(grade)
+        key = ("Permanent lining", zone, grade, mark)
+        if key not in lines:
+            lines[key] = {"group": "Permanent lining", "zone": zone, "grade": grade, "mark": mark,
+                          "family": b.get("shape_family", ""), "size": it.get("size") or (size_text(b) if b else ""),
+                          "qty": 0, "allow_pct": 0, "unit_vol_dm3": None if uv is None else round(float(uv), 3),
+                          "vol_method": how, "density": None if rho is None else float(rho), "density_src": rsrc,
+                          "note": "TRL safety design: counted per course / layer, rounded up (no extra allowance)"}
+        lines[key]["qty"] += q
 
     # 4. courses without a library shape -> volume line
     missing = {}

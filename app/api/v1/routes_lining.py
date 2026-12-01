@@ -23,10 +23,12 @@ Part 3 - Lining Designer (lining GA, brick shapes, layers / brick layout, nozzle
 from __future__ import annotations
 
 import datetime
+import os
 import threading
 import time
 import traceback
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import ezdxf
@@ -42,6 +44,7 @@ router = APIRouter(prefix="/lining", tags=["Part 3 — Lining Designer"])
 
 _JOBS: dict[str, dict] = {}
 _LOCK = threading.Lock()
+_EXECUTOR = ThreadPoolExecutor(max_workers=int(os.environ.get("LINING_MAX_WORKERS", "4")), thread_name_prefix="lining-worker")
 
 if tuple(int(x) for x in ezdxf.__version__.split(".")[:2]) < (1, 4):
     logger.warning(f"[Part 3] ezdxf {ezdxf.__version__} is installed - drawing previews will be VERY slow "
@@ -57,7 +60,10 @@ def _job_file(job_id: str):
 def _save_job(job_id: str, data: dict) -> None:
     try:
         import json
-        _job_file(job_id).write_text(json.dumps(data), encoding="utf-8")
+        target = _job_file(job_id)
+        tmp = target.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(tmp, target)
     except Exception:
         pass
 
@@ -92,7 +98,12 @@ def _run(job_id: str, payload: dict, out_dir, url_prefix: str) -> None:
                     f"{time.time() - t0:.0f} s — {out_dir}")
     except LiningInputError as exc:
         logger.warning(f"[Part 3] Input rejected: {exc.errors}")
-        with open("failed_payload.json", "w") as _f: import json; json.dump(payload, _f)
+        try:
+            import json
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "failed_payload.json").write_text(json.dumps(payload), encoding="utf-8")
+        except Exception:
+            pass
         _update(job_id, status="error", errors=exc.errors, elapsed_s=round(time.time() - t0, 1))
     except Exception as exc:                                   # never leave the UI waiting
         logger.exception("[Part 3] Lining generation failed")
@@ -130,7 +141,7 @@ async def generate_lining(payload: dict[str, Any] = Body(...), user: dict = Depe
                          "out_dir": str(out_dir), "started": datetime.datetime.now().isoformat(timespec="seconds")}
         _save_job(job_id, _JOBS[job_id])
     logger.info(f"[Part 3] Lining generation started — owner={actor}, job={job}, id={job_id}, out={out_dir} (ezdxf {ezdxf.__version__})")
-    threading.Thread(target=_run, args=(job_id, payload, out_dir, url_prefix), daemon=True).start()
+    _EXECUTOR.submit(_run, job_id, payload, out_dir, url_prefix)
     return {"job_id": job_id, "owner": actor, "status": "running"}
 
 

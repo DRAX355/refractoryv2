@@ -18,8 +18,8 @@ from pathlib import Path
 import hashlib
 import json
 
-from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile, status
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, File, Form, Header, HTTPException, Query, UploadFile, status
+from fastapi.responses import FileResponse, JSONResponse
 from loguru import logger
 
 from app.core.config import settings
@@ -162,6 +162,26 @@ async def upload_and_register_shape_drawing(
         notes=notes,
     )
     return reg
+
+
+@router.get(
+    "/sample-drawing",
+    summary="Download a sample BOF naked-shell engineering drawing (PDF or DXF)",
+)
+async def download_sample_drawing(
+    format: str = Query(default="pdf", pattern="^(pdf|dxf)$", description="Sample format: pdf or dxf"),
+) -> FileResponse:
+    fname = "Sample_180MT_BOF_Shell.dxf" if format.lower() == "dxf" else "Sample_180MT_BOF_Shell.pdf"
+    candidates = [
+        settings.sample_drawings_dir / fname,
+        Path(__file__).resolve().parents[3] / "data" / "sample_drawings" / fname,
+        Path(__file__).resolve().parents[3] / "inputs" / ("input drawing _ naked shell.dxf" if format.lower() == "dxf" else "BOF-180-CB_CAD_Diagram_Clean.pdf"),
+    ]
+    for p in candidates:
+        if p.is_file():
+            media = "application/dxf" if format.lower() == "dxf" else "application/pdf"
+            return FileResponse(path=str(p), filename=fname, media_type=media)
+    raise HTTPException(status_code=404, detail=f"Sample drawing ({fname}) not found on server.")
 
 
 @router.get(

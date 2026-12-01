@@ -452,6 +452,77 @@ def find_dwg_writer():
     return None
 
 
+# Text in the DWG. Two things differ from the DXF/PDF and made labels and tables overlap in AutoCAD / Autodesk Viewer:
+# 1. Aligned TEXT (centre / right / middle) is written by ezdxf with the insert point equal to the alignment point.
+#    A DXF reader re-computes the start of the text from the alignment point, but a DWG viewer draws the text from the
+#    stored insert point - so right-aligned labels ran to the right over the drawing and centred table text shifted.
+#    The DWG copy turns every such text into plain left-aligned text that starts at its real start point, so every
+#    reader places it the same way.
+# 2. The Standard text style uses "txt" (txt.shx in AutoCAD, much wider than the font the PDF is drawn with).
+#    The DWG copy uses Arial (present on every Windows PC) with a width factor that gives the PDF's text widths.
+_DWG_FONT = "arial.ttf"
+_DWG_WIDTH = 0.9                        # Arial x 0.9 = width of the PDF font (DejaVu Sans Condensed), measured
+_DWG_DESC = 0.30                        # Arial descender / cap height
+
+
+def _arial_width_fn():
+    """Text width per unit cap height in Arial. Uses a real font file when ezdxf finds one (Arial on Windows,
+    the metric-identical Liberation Sans on Linux); otherwise a per-character Arial width table."""
+    try:
+        from ezdxf.fonts import fonts
+        for name in ("arial.ttf", "LiberationSans-Regular.ttf"):
+            try:
+                f = fonts.make_font(name, 1.0)
+                if abs(f.text_width("ABCDEFGHIJ") - 9.37) < 1.0:   # Arial / Liberation metrics (not a fallback font)
+                    return f.text_width
+            except Exception:
+                continue
+    except Exception:
+        pass
+    # Arial advance widths / cap height (cap height = 0.716 em)
+    narrow, wide = set("iljtfI.,:;'|!()[] "), set("mwMW@%")
+    upper = set("ABCDEFGHJKLNOPQRSTUVXYZ&")
+
+    def w(text):
+        tot = 0.0
+        for ch in text:
+            tot += 0.39 if ch in narrow else 1.17 if ch in wide else 0.93 if ch in upper else 0.78
+        return tot
+    return w
+
+
+def _dwg_text_copy(dxf_path):
+    """Copy of the DXF prepared for DWG writing (text start points and text style, see above). Returns its path."""
+    import ezdxf
+    doc = ezdxf.readfile(str(dxf_path))
+    width_of = _arial_width_fn()
+    std = doc.styles.get("Standard")
+    std.dxf.font = _DWG_FONT
+    std.dxf.width = _DWG_WIDTH
+    for blk in doc.blocks:
+        for e in blk.query("TEXT"):
+            h_al, v_al = e.dxf.get("halign", 0), e.dxf.get("valign", 0)
+            if h_al in (3, 5) or (h_al == 0 and v_al == 0):
+                continue                               # aligned / fit (two points) or already left-baseline
+            ap = e.dxf.align_point if e.dxf.hasattr("align_point") else e.dxf.insert
+            sname = e.dxf.get("style", "Standard")
+            sw = doc.styles.get(sname).dxf.get("width", 1.0) if sname in doc.styles else _DWG_WIDTH
+            h = float(e.dxf.height)
+            w = width_of(e.plain_text()) * h * (sw or 1.0) * (e.dxf.get("width", 1.0) or 1.0)
+            if h_al == 4:                              # MIDDLE: centre of the text box
+                dx, dy = -w / 2, -h / 2
+            else:
+                dx = {0: 0.0, 1: -w / 2, 2: -w}.get(h_al, 0.0)
+                dy = {0: 0.0, 1: _DWG_DESC * h, 2: -h / 2, 3: -h}.get(v_al, 0.0)
+            a = math.radians(e.dxf.get("rotation", 0.0) or 0.0)
+            e.dxf.insert = (ap[0] + dx * math.cos(a) - dy * math.sin(a), ap[1] + dx * math.sin(a) + dy * math.cos(a), 0.0)
+            e.dxf.halign, e.dxf.valign = 0, 0
+            e.dxf.discard("align_point")
+    out = dxf_path.with_name(dxf_path.stem + "__dwg.dxf")
+    doc.saveas(str(out))
+    return out
+
+
 def export_dwg(dxf_path):
     """Native AutoCAD DWG next to the DXF, written by dwgwriter (ACadSharp).
     DWG version: environment variable DWG_VERSION = R2018 (default, AutoCAD 2018 and newer) / R2013 / R2010 /
@@ -467,8 +538,19 @@ def export_dwg(dxf_path):
         dwg = dxf_path.with_suffix(".dwg")
         if dwg.exists():
             dwg.unlink()
-        r = subprocess.run([exe, str(dxf_path), str(dwg), _DWG_VERSIONS.get(ver, ver)],
-                           capture_output=True, text=True, timeout=600)
+        try:
+            src = _dwg_text_copy(dxf_path)             # text start points + Arial style (see _dwg_text_copy)
+        except Exception as e:                         # never write a DWG with overlapping text silently
+            return None, f"DWG text preparation failed: {e}"
+        try:
+            r = subprocess.run([exe, str(src), str(dwg), _DWG_VERSIONS.get(ver, ver)],
+                               capture_output=True, text=True, timeout=600)
+        finally:
+            if src != dxf_path:
+                try:
+                    src.unlink()
+                except OSError:
+                    pass
         if r.returncode != 0 or not dwg.exists():
             msg = (r.stderr or r.stdout or "").strip().splitlines()
             return None, "DWG writer failed: " + (msg[-1] if msg else f"exit code {r.returncode}")

@@ -139,6 +139,7 @@ async def health_check() -> dict:
     return {
         "status": "ok",
         "version": settings.app_version,
+        "build": settings.app_build,
         "environment": settings.app_env,
         "device": settings.device,
     }
@@ -149,6 +150,7 @@ async def root() -> dict:
     return {
         "message": "RefractoryAI Drawing Intelligence API",
         "version": settings.app_version,
+        "build": settings.app_build,
         "docs": "/docs",
         "health": "/health",
         "parts": {

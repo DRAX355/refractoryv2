@@ -16,7 +16,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
+import threading
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,12 +39,16 @@ def _now() -> datetime:
 class PresetStore:
     def __init__(self, store_dir: str | Path, audit: AuditLog):
         self.audit = audit
+        self._lock = threading.RLock()
         self.path = Path(store_dir) / "presets.json"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.items: dict[str, dict] = json.loads(self.path.read_text("utf-8")) if self.path.exists() else {}
 
     def _save(self) -> None:
-        self.path.write_text(json.dumps(self.items, indent=2), "utf-8")
+        with self._lock:
+            tmp = self.path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(self.items, indent=2), "utf-8")
+            os.replace(tmp, self.path)
 
     # ---------- learning ----------
     def record_use(self, kind: str, context: dict, settings: dict, *, actor: str) -> dict:

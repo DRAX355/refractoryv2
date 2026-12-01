@@ -1750,11 +1750,12 @@
   <header class="top">
     <div class="logo"><img src="logo.jpg" alt="ZeroZeta Logo"
         style="height:40px;vertical-align:middle;margin-right:12px;border-radius:6px;background:#fff;padding:4px;">
-      Lining Copilot</div>
+      Lining Copilot <span style="font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(47,95,208,.28);border:1px solid rgba(75,123,236,.55);color:#dfe8ff;margin-left:6px;vertical-align:middle" title="LiningOps Copilot Release v1.0.0 (Build 2026.12.01)">v1.0.0</span></div>
     <div id="projmeta"></div>
     <span id="who" onclick="openControlCenter('KB Versions')" style="cursor:pointer" title="Click to inspect TRL Knowledge Base version &amp; design stamps">TRL Krosaki KB v1.0 (292 Shapes · 163 Formulas)</span>
     <span id="sess" style="font-size:12px;white-space:nowrap"></span>
     <button class="tb" data-act="myCloudSessions" title="Open or manage your isolated private sessions saved under your account on the server">☁ My Sessions</button>
+    <button class="tb" data-act="newBlankSession" title="Start a fresh new design session from Step 1 (saved sessions remain untouched)">✨ New session</button>
     <button class="tb" data-act="sessSave" title="Save the session to your private account or a local file">💾 Save session</button>
     <button class="tb" data-act="sessOpen" title="Import and resume a previously downloaded .json session file from your computer">📂 Open file</button>
     <input type="file" id="sessin" accept=".json,application/json" hidden>
@@ -1777,6 +1778,7 @@
     <h5>Workflow</h5>
     <div id="steps"></div>
     <h5>Session</h5>
+    <button class="tool" data-act="newBlankSession" title="Start a fresh new design session from Step 1">✨ New session</button>
     <button class="tool" data-act="audit">🕘 Step log</button>
   </aside>
   <style>
@@ -1824,7 +1826,7 @@
       }
       document.getElementById('ccov').style.display = 'block';
     }
-    function closeControlCenter() { document.getElementById('ccov').style.display = 'none'; }
+    function closeControlCenter() { document.getElementById('ccov').style.display = 'none'; if (typeof syncGradesFromCore === 'function') syncGradesFromCore(); }
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeControlCenter(); });
   </script>
   <main id="main">
@@ -1965,7 +1967,28 @@
     }
 
     /* ============ CONSTANTS ============ */
-    const GRADE_LIST = ['GRADE-A', 'GRADE-B', 'GRADE-C', 'GRADE-D', 'GRADE-E', 'Steel-clad (SCB)'];
+    const DEFAULT_GRADES = ['GRADE-A', 'GRADE-B', 'GRADE-C', 'GRADE-D', 'GRADE-E', 'Steel-clad (SCB)'];
+    let GRADE_LIST = [...DEFAULT_GRADES];
+    function gradeSelectHTML(path, curVal, extraAttr = '') {
+      const val = curVal == null ? '' : String(curVal);
+      const opts = [...GRADE_LIST];
+      if (val && !opts.includes(val)) opts.push(val);
+      return `<select ${extraAttr} data-p="${path}">${opts.map(o => `<option value="${esc(o)}" ${o === val ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    }
+    async function syncGradesFromCore() {
+      try {
+        const res = await fetch(getApiBase() + '/api/v1/core/grades', { headers: authHeaders() });
+        if (!res.ok) return;
+        const rows = await res.json();
+        const codes = Array.isArray(rows) ? rows.map(g => g && g.code).filter(Boolean) : [];
+        const merged = [...DEFAULT_GRADES];
+        codes.forEach(c => { if (!merged.includes(c)) merged.push(c); });
+        GRADE_LIST = merged;
+        const dl = document.getElementById('grades');
+        if (dl) dl.innerHTML = GRADE_LIST.map(g => `<option value="${esc(g)}">`).join('');
+        render();
+      } catch (e) {}
+    }
     const GCOL = { 'GRADE-A': '#6cae3e', 'GRADE-B': '#2f5fd0', 'GRADE-C': '#b8892c', 'GRADE-D': '#f08c86', 'GRADE-E': '#35b6e8', 'Steel-clad (SCB)': '#8a8f98' };
     function gcol(g) { const norm = String(g); if (GCOL[norm]) return GCOL[norm]; if (GCOL[g]) return GCOL[g]; let h = 0; for (const c of String(g)) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h},55%,55%)`; }
     const ZTYPES = ['Bottom', 'Lower cone', 'Barrel', 'Top cone', 'Mouth'];
@@ -3405,7 +3428,7 @@ function sessionCard() {
       const layerTable = !L ? '' : (() => { const lr = r && r.layers ? r.layers : [], inp = (pp, k, v, num, w) => `<input ${num ? 'type="number" step="any"' : ''} style="width:${w || 70}px" data-p="${pp}${k}" value="${esc(v == null ? '' : v)}">`;
         return `<h4>Permanent (safety) layers ${tagS('T')} <span class="small">layer 1 lies on the steel shell · layer ${L.length} is directly under the working bottom</span></h4>
         <div class="tw"><table class="tbl pairtbl"><tr><th>#</th><th>Material / grade</th><th>Form</th><th>Mark</th><th>Thickness (mm)</th><th>Brick width</th><th>Brick length</th><th>Density (t/m³)</th><th>k (W/m·K)</th><th>Allow. %</th><th>Qty</th><th>Tonnes</th></tr>
-        ${L.map((l, i) => { const pp = `${p}layers.${i}.`, mono = isMono(l), x = lr[i]; return `<tr><td class="nowrap"><span class="sw" style="background:${gcol(l.grade)}"></span> ${i + 1}</td><td><input list="grades" style="width:96px" data-p="${pp}grade" value="${esc(l.grade)}"></td><td><select style="width:128px" data-p="${pp}shape">${PSHAPES_BOT.map(o => `<option ${o === l.shape ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></td><td>${mono ? inp(pp, 'mark', l.mark, 0, 84) : permMarkSel(pp + 'mark', l.mark, { blank: 1, w: 96 })}</td><td>${inp(pp, 't', l.t, 1)}</td><td>${mono ? '—' : inp(pp, 'w', l.w, 1)}</td><td>${mono || isTrl(l) ? '—' : inp(pp, 'h', l.h, 1)}</td><td>${inp(pp, 'dens', l.dens, 1, 60)}</td><td>${inp(pp, 'k', l.k, 1, 56)}</td><td>${inp(pp, 'cut', l.cut, 1, 50)}</td><td>${x && isFinite(x.qty) ? f(x.qty) : '—'}</td><td>${x ? f(x.tonnes, 2) : '—'}</td></tr>`; }).join('')}
+        ${L.map((l, i) => { const pp = `${p}layers.${i}.`, mono = isMono(l), x = lr[i]; return `<tr><td class="nowrap"><span class="sw" style="background:${gcol(l.grade)}"></span> ${i + 1}</td><td>${gradeSelectHTML(pp + 'grade', l.grade, 'style="width:116px"')}</td><td><select style="width:128px" data-p="${pp}shape">${PSHAPES_BOT.map(o => `<option ${o === l.shape ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></td><td>${mono ? inp(pp, 'mark', l.mark, 0, 84) : permMarkSel(pp + 'mark', l.mark, { blank: 1, w: 96 })}</td><td>${inp(pp, 't', l.t, 1)}</td><td>${mono ? '—' : inp(pp, 'w', l.w, 1)}</td><td>${mono || isTrl(l) ? '—' : inp(pp, 'h', l.h, 1)}</td><td>${inp(pp, 'dens', l.dens, 1, 60)}</td><td>${inp(pp, 'k', l.k, 1, 56)}</td><td>${inp(pp, 'cut', l.cut, 1, 50)}</td><td>${x && isFinite(x.qty) ? f(x.qty) : '—'}</td><td>${x ? f(x.tonnes, 2) : '—'}</td></tr>`; }).join('')}
         <tr class="tot"><td colspan="4">Total permanent bottom</td><td>${f(Q.t)} mm</td><td colspan="2"></td><td>${Q.dens}</td><td>${Q.k || '—'}</td><td></td><td>${r && isFinite(r.bricks) ? f(r.bricks) : '—'}</td><td>${r ? f(r.tonnes, 2) : '—'}</td></tr></table></div>
         <p class="small">Total thickness, thickness-weighted density and series conductivity of the layers are used for the vessel volume, weight, freeboard and drawings. Blank mark = PL-width×length×thickness. <b>TRL safety design</b> layers: "Brick width" = shell-side face of the square brick (its hot face is derived with the radius-ratio rule); the count is the dish cap area ÷ face², rounded up, less one brick per MHP opening in layer 1.</p>`; })();
       const rowsZ = L ? [
@@ -4068,7 +4091,7 @@ function sessionCard() {
       const ro = (type === 'ro') || (isJob && S.step > 0);
       if (type === 'sel') return ro ? `<input readonly value="${esc(v)}">` : `<select data-p="${path}">${opts.map(o => `<option ${String(o) === String(v) ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
       if (type === 'yn') return ro ? `<input readonly value="${esc(v)}">` : input(path, 'sel', ['Yes', 'No']);
-      if (type === 'grade') return ro ? `<input readonly value="${esc(v)}">` : `<input list="grades" class="wide" data-p="${path}" value="${esc(v)}">`;
+      if (type === 'grade') return ro ? `<input readonly value="${esc(v)}">` : gradeSelectHTML(path, v, 'class="wide"');
       if (ro) return `<input readonly value="${esc(typeof v === 'number' ? f(v, 1) : v)}">`;
       return `<input ${type === 'n' ? 'type="number" step="any"' : ''} class="${type === 'w' ? 'wide' : ''}" data-p="${path}" value="${esc(v)}">`;
     }
@@ -4096,7 +4119,7 @@ function sessionCard() {
       const g = S.gates[n];
       return `<div class="card gatebox"><div>${g ? `<span class="gate done">✓ Confirmed by Designer · ${g.t}</span>` : `<span class="gate">Not confirmed</span>`} ${!ok && why ? `<span class="small badt">${esc(why)}</span>` : ''}</div>
   <button class="btn primary" data-act="gate" data-n="${n}" ${ok && !g ? '' : 'disabled'}>👤 ${label}</button></div>
-  <div class="navbar">${n > 0 ? `<button class="btn ghost" data-act="go" data-n="${n - 1}">← Back</button>` : '<span></span>'}${n < LAST ? `<button class="btn ${g ? 'primary' : ''}" data-act="go" data-n="${n + 1}" ${g ? '' : 'disabled'}>Next step →</button>` : ''}</div>`;
+  <div class="navbar">${n > 0 ? `<button class="btn ghost" data-act="go" data-n="${n - 1}">← Back</button>` : '<span></span>'}${n < LAST ? `<button class="btn ${g ? 'primary' : ''}" data-act="go" data-n="${n + 1}" ${g ? '' : 'disabled'}>Next step →</button>` : `<button class="btn ${g ? 'primary' : ''}" data-act="newBlankSession" title="Start a fresh new design session from Step 1">✨ Start New Session →</button>`}</div>`;
     }
     function boqTable(items) {
       const tot = items.reduce((a, i) => a + (i.tonnes || 0), 0);
@@ -4416,24 +4439,14 @@ function sessionCard() {
       const j = 'job.';
       S.tolerances = S.tolerances || { dishRadiusPct: 1.0, diameterPct: 0.5, insideVolPct: 3.0 };
       const apiEndpoint = getApiBase();
-      const curSample = S.job.drawing === 'REF_SHELL_DWG_160MT_BOF_7310ID.pdf' ? 'sample160'
-        : S.job.drawing === 'HARRINGE_BONE_PATTERN_TYP._150T_Converter_Dt_12.09.25.pdf' ? 'sample150'
-        : S.job.drawing === 'CASE_-3_60MT_LD_WITH_STRAIGTH_BOTTOM.dwg' ? 'sample60'
-        : S.job.drawing === 'REF_SHELL_DWG_180MT_BOF.pdf' ? 'sample' : '';
-      const sampleOpts = [
-        ['', '— Select a sample drawing to load —'],
-        ['sample', '📄 Sample 1: 180 MT BOF (TRLK/SS/BOF/06)'],
-        ['sample160', '📐 Sample 2: 160 MT Detailed Shell (7310 ID · 8950 H · Ø5200 Flange)'],
-        ['sample150', '🔷 Sample 3: 150 MT Herringbone LD (PD-RED-00320 · Ø7400 ID · 8845 H)'],
-        ['sample60', '🧱 Sample 4: 60 MT Straight Bottom BOF (CASE-3 · 66 Rings · WE-1A/EB-1X)'],
-      ];
       const drawingCard = `<div class="card"><h3>Customer Shell &amp; Shape Drawing</h3>
    <div class="drop">${S.job.drawing ? `<b>✓ ${esc(S.job.drawing)}</b><br><span class="small">Drawing No: <b>${esc(S.job.drawingNo || 'TRLK/SS/BOF/06/08.10.2016')}</b> · Rev: <b>${esc(S.job.drawingRev || 'Rev-0')}</b>${S.job.drawingHash ? `<br>SHA-256: <code>${esc(S.job.drawingHash.slice(0, 24))}…</code>` : ''}</span>` : 'Upload the naked shell drawing (PDF, DXF or DWG)'}<br>
    <div style="display:inline-flex;align-items:center;gap:8px;margin:8px 0;flex-wrap:wrap;justify-content:center;"><label for="upl" class="btn" style="cursor:pointer;margin:0;">📁 Choose file…</label><span class="small" style="padding:4px 10px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);font-weight:600;">${S.job.drawing ? "📄 " + esc(S.job.drawing) : "No file chosen"}</span><input type="file" id="upl" accept=".pdf,.dxf,.dwg" style="display:none"></div><br>
    <div style="display:flex;align-items:center;gap:8px;margin:6px 0;flex-wrap:wrap;justify-content:center;"><span class="small"><b>Where is the vessel's mouth on the drawing?</b></span><select data-p="job.drawRot" title="The extractor reads a vessel standing up. If the drawing shows it lying or upside down, pick where the mouth is and the drawing is turned upright before extraction.">${[[0, 'Top (upright, no turn)'], [90, 'Right side (turn 90°)'], [270, 'Left side (turn 90°)'], [180, 'Bottom (turn 180°)']].map(([v, t]) => `<option value="${v}" ${+(S.job.drawRot || 0) === v ? 'selected' : ''}>${t}</option>`).join('')}</select>${S.job.drawing && typeof LAST_UPLOAD !== 'undefined' && LAST_UPLOAD ? `<button class="btn xs" data-act="reExtract" ${S.extracting ? 'disabled' : ''}>↻ Extract again</button>` : ''}</div>
    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:10px">
-     <span class="small"><b>Or load a built-in sample drawing:</b></span>
-     <select id="sampleSelect" style="max-width:460px;padding:7px 12px;border-radius:8px;border:1px solid var(--accent);background:var(--paper);color:var(--ink);font-weight:600;cursor:pointer" title="Choose a sample converter drawing to auto-populate geometry">${sampleOpts.map(([val, lbl]) => `<option value="${val}" ${curSample === val ? 'selected' : ''}>${lbl}</option>`).join('')}</select>
+     <span class="small"><b>Need a sample drawing to test?</b></span>
+     <a class="btn sm" href="${esc(apiEndpoint)}/api/v1/ingestion/sample-drawing?format=pdf" download="Sample_180MT_BOF_Shell.pdf" style="text-decoration:none">⬇ Download Sample PDF (180 MT BOF)</a>
+     <a class="btn sm" href="${esc(apiEndpoint)}/api/v1/ingestion/sample-drawing?format=dxf" download="Sample_180MT_BOF_Shell.dxf" style="text-decoration:none">⬇ Download Sample DXF</a>
    </div>
    ${S.extractionError ? `<div class="note bad" style="margin-top:10px;text-align:left;"><b>⚠ Backend Extraction Failed:</b> ${esc(S.extractionError)}<br><span class="small">Targeted API: <code>${esc(apiEndpoint)}</code>. Because extraction failed, Step 2 will fallback to sample vessel dimensions. Check backend connection or CORS.</span></div>` : ''}
    ${S.extractionSummary ? `<div class="note ok" style="margin-top:10px;text-align:left;"><b>✓ Geometry &amp; Audit Metadata Extracted:</b> ${esc(S.extractionSummary)}</div>` : ''}
@@ -4445,7 +4458,7 @@ function sessionCard() {
      <button type="button" class="btn sm primary" data-act="openCC" data-tab="Formulas" onclick="openControlCenter('Formulas')">ƒx Open All 163 Formulas &amp; Monolithic Calculator</button>
      <button type="button" class="btn sm" data-act="openCC" data-tab="TRL Shape Library" onclick="openControlCenter('TRL Shape Library')">🧱 Open TRL Shape Library (292 Marks)</button>
      <button type="button" class="btn sm" data-act="openCC" data-tab="KB Versions" onclick="openControlCenter('KB Versions')">📦 KB Versions &amp; Design Stamps</button>
-     <button type="button" class="btn sm" data-act="openCC" data-tab="Properties" onclick="openControlCenter('Properties')">🔒 Locked Properties &amp; Source Traceability</button>
+     <button type="button" class="btn sm" data-act="openCC" data-tab="Properties" onclick="openControlCenter('Properties')">🔒 Properties &amp; Grades</button>
    </div></div>`;
 
       const gateBtn = S.extracting ?
@@ -4924,7 +4937,15 @@ function sessionCard() {
   ${linCard()}
   <div class="card"><h3>${LR ? 'Bill of materials – counted from the generated drawing' : 'Bill of quantities'} <span style="flex:1"></span><button class="btn sm" data-act="csv">⬇ BOM (CSV)</button><button class="btn sm" data-act="json">⬇ Design (JSON)</button></h3>${LR ? linBomTable(LR) : `<p class="small">Estimate from the step calculations. Generate the drawings above to get the BOM counted from the drawing.</p>${boqTable(items)}`}</div>
   <div class="card"><h3>All validation checks</h3>${sec.map(([n, cs]) => `<h4>${n}</h4>${checksHTML(cs)}`).join('')}</div>
-  ${gateBar(ST.sum, errs === 0, 'Approve design', 'Resolve all FAIL checks first.')}`;
+  ${gateBar(ST.sum, errs === 0, 'Approve design', 'Resolve all FAIL checks first.')}
+  ${(S.gates[ST.sum] || LR) ? `<div class="card" style="border-color:var(--ok);background:var(--ok-soft, rgba(76,194,127,.08));margin-top:12px">
+    <h3 style="margin-bottom:6px">✅ ${S.gates[ST.sum] ? 'Session Approved &amp; Complete' : 'Drawings &amp; BOM Ready'}</h3>
+    <p class="small" style="margin:0 0 10px">Job <b>${esc(S.job.ref || 'Current Job')}</b>${S.job.customer ? ` (${esc(S.job.customer)})` : ''} is ready. You can save this session to your account or start a brand-new session for the next vessel.</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <button class="btn" data-act="sessSave">💾 Save Current Session</button>
+      <button class="btn primary" data-act="newBlankSession">✨ Start New Session →</button>
+    </div>
+  </div>` : ''}`;
     }
     function vAudit() { return `<div class="card"><h3>Audit log</h3><table class="tbl"><tr><th>Time</th><th>Action</th><th>Detail</th></tr>${S.log.map(l => `<tr><td>${l.t}</td><td>${esc(l.a)}</td><td>${esc(l.d)}</td></tr>`).join('') || '<tr><td colspan="3">Nothing yet.</td></tr>'}</table></div>`; }
 
@@ -4966,11 +4987,14 @@ function sessionCard() {
       sessLocal: () => { if (BOOT_LOCAL) loadSession(BOOT_LOCAL, 'your isolated browser storage'); },
       sessDismissLocal: () => { BOOT_LOCAL = null; try { localStorage.removeItem(userSessKey()); } catch (e) {} toast('Cleared saved draft for ' + (authUsername() || 'current user'), 'ok'); render(); },
       newBlankSession: () => {
-        if (!confirm('Start a new blank session for your account? (Any saved sessions in "☁ My Sessions" remain untouched.)')) return;
+        const unsavedHint = SESS.mode === 'none' && Object.keys(S.gates || {}).length
+          ? '\n\nNote: This session is not synced to a saved file/account yet. Click Cancel if you want to save it first.'
+          : '\n\n(Any saved sessions in "☁ My Sessions" remain untouched.)';
+        if (!confirm('Start a new blank session from Step 1?' + unsavedHint)) return;
         S = defaults(); INIT = clone(S); BOOT_LOCAL = null;
         try { localStorage.removeItem(userSessKey()); } catch (e) {}
         SESS.mode = 'none'; SESS.handle = null; SESS.dir = null; SESS.name = ''; SESS.at = ''; SESS.base = '';
-        VIEW = 'step'; updSess(); render(); toast('Started a fresh blank session', 'ok');
+        VIEW = 'step'; closeModal(); updSess(); window.scrollTo(0, 0); render(); toast('Started a fresh new session — ready for Step 1', 'ok');
       },
       authSwitchMode: el => { renderAuthOverlay(el.dataset.m || 'login'); },
       authLoginSubmit: async () => {
@@ -6312,6 +6336,8 @@ function sessionCard() {
             toast('Formula updated — all step calculations & BOQ recalculated', 'ok');
             render();
           }).catch(() => {});
+        } else if (d.type === 'refractory-grades-updated') {
+          syncGradesFromCore().then(() => { toast('Grades list synced with Control Center', 'ok'); });
         } else if (d.type === 'refractory-preset-applied' && d.settings) {
           Object.entries(d.settings).forEach(([k, v]) => { try { setP(S, k, v); } catch (_) {} });
           clearCache();
@@ -6326,6 +6352,7 @@ function sessionCard() {
       checkServerHealth();
       setInterval(checkServerHealth, 30000);
       loadClientLib().then(() => { fillFromClientLib(false); render(); });   // re-render: step 5 needs the TRL barrel safety bricks
+      syncGradesFromCore();
       render();
     }
   </script>

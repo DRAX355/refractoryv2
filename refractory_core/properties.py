@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import threading
 from pathlib import Path
 
 from .audit import AuditLog
@@ -26,6 +28,7 @@ class ImmutablePropertyError(PermissionError):
 class PropertyStore:
     def __init__(self, store_dir: str | Path, audit: AuditLog):
         self.audit = audit
+        self._lock = threading.RLock()
         self.dir = Path(store_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
         self._ov_path = self.dir / "property_overrides.json"
@@ -66,11 +69,14 @@ class PropertyStore:
             raise ImmutablePropertyError(f"'{pid}' is a fixed chemical/physical property and cannot be changed")
         if not reason.strip():
             raise ValueError("a reason is required for every change")
-        before = self.get(pid)["value"]
-        self.overrides[pid] = float(value)
-        self._ov_path.write_text(json.dumps(self.overrides, indent=2), "utf-8")
-        self.audit.record("property.update", f"property:{pid}", actor=actor, before=before, after=float(value), reason=reason)
-        return self.get(pid)
+        with self._lock:
+            before = self.get(pid)["value"]
+            self.overrides[pid] = float(value)
+            tmp = self._ov_path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(self.overrides, indent=2), "utf-8")
+            os.replace(tmp, self._ov_path)
+            self.audit.record("property.update", f"property:{pid}", actor=actor, before=before, after=float(value), reason=reason)
+            return self.get(pid)
 
     # ---------- user-registered grades ----------
     def register_grade(self, code: str, *, generic_class: str, chemistry: dict[str, float], bulk_density: float,
@@ -106,4 +112,7 @@ class PropertyStore:
         return {c: g["bulk_density"] for c, g in self.grades.items()}
 
     def _save_grades(self) -> None:
-        self._grade_path.write_text(json.dumps(self.grades, indent=2), "utf-8")
+        with self._lock:
+            tmp = self._grade_path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(self.grades, indent=2), "utf-8")
+            os.replace(tmp, self._grade_path)

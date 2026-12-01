@@ -10,8 +10,9 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("ZeroZeta RefractoryAI — LiningOps Copilot Desktop Application")]
 [assembly: AssemblyCompany("ZeroZeta")]
 [assembly: AssemblyProduct("ZeroZeta LiningOps Copilot")]
-[assembly: AssemblyVersion("2.2.0.0")]
-[assembly: AssemblyFileVersion("2.2.0.0")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyInformationalVersion("1.0.0 (Build 2026.12.01)")]
 
 namespace LiningOpsDesktop
 {
@@ -59,7 +60,8 @@ namespace LiningOpsDesktop
                 {
                     CreateShortcuts(installedExe, iconPath, forceCreate: true);
                     DialogResult res = MessageBox.Show(
-                        "ZeroZeta — LiningOps Copilot has been installed successfully!\n\n" +
+                        "ZeroZeta — LiningOps Copilot v1.0.0 has been installed successfully!\n\n" +
+                        "• Version: v1.0.0 (Build 2026.12.01)\n" +
                         "• Installed to: " + installDir + "\n" +
                         "• Desktop shortcut created: \"ZeroZeta LiningOps Copilot\"\n" +
                         "• Connected Server: " + serverUrl + "\n\n" +

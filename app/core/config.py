@@ -23,7 +23,8 @@ class Settings(BaseSettings):
     app_port: int = 8000
     log_level: str = "INFO"
     app_title: str = "RefractoryAI — Drawing Intelligence API"
-    app_version: str = "0.1.0"
+    app_version: str = "1.0.0"
+    app_build: str = "2026.12.01"
 
     # ── External Tool Paths ───────────────────────────────────
     # Tesseract OCR binary path

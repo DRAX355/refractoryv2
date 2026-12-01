@@ -13,6 +13,8 @@ import ast
 import json
 import math
 import operator
+import os
+import threading
 from pathlib import Path
 from typing import Any, Optional
 
@@ -93,6 +95,7 @@ def safe_eval(expression: str, scope: dict[str, float]) -> float:
 class FormulaRegistry:
     def __init__(self, store_dir: str | Path, audit: AuditLog):
         self.audit = audit
+        self._lock = threading.RLock()
         self.path = Path(store_dir) / "formula_overrides.json"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.defaults: dict[str, dict] = {}
@@ -202,4 +205,7 @@ class FormulaRegistry:
         return self.get(fid)
 
     def _save(self) -> None:
-        self.path.write_text(json.dumps(self.overrides, indent=2), "utf-8")
+        with self._lock:
+            tmp = self.path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(self.overrides, indent=2), "utf-8")
+            os.replace(tmp, self.path)
